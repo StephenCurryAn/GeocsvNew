@@ -12,6 +12,11 @@ if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
 $env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
 $env:PORT = '3000'
 $env:RESEARCH_LOCAL_ONLY = '1'
+# This research DB already references files uploaded from the previous checkout.
+$previousAssets = Join-Path $root '..\11-dataset-library\.research-assets'
+if (!$env:RESEARCH_ASSETS -and (Test-Path -LiteralPath $previousAssets)) {
+    $env:RESEARCH_ASSETS = (Resolve-Path -LiteralPath $previousAssets).Path
+}
 $node = (Get-Command node).Source
 Push-Location $root
 try {

@@ -1,3 +1,4 @@
+import { createFlowRouter } from './flowRouter';
 import { Router } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import { spawn } from 'node:child_process';
@@ -29,6 +30,7 @@ export function createResearchRouter(pool: Pool) {
       throw error;
     }));
   router.use(catalogRouter(pool, init));
+  router.use(createFlowRouter(pool, init));
   const latest = async (runId?: string) => {
     await init();
     const client = await pool.connect();

@@ -215,8 +215,23 @@ function MatchPreview({ query }: { query: string }) {
     </div>
   );
 }
-const urlFor = (id: string) => '?studio&run=' + encodeURIComponent(id);
-export function Library({ initial, close }: { initial?: Binding; close: () => void }) {
+
+export function Library({
+  initial,
+  close,
+  workflow = false,
+  template,
+}: {
+  initial?: Binding;
+  close: () => void;
+  workflow?: boolean;
+  template?: string;
+}) {
+  const urlFor = (id?: string) =>
+    '?studio' +
+    (id ? '&run=' + encodeURIComponent(id) : '') +
+    (workflow ? '&flow' : '') +
+    (template ? '&template=' + encodeURIComponent(template) : '');
   const ref = useRef<HTMLDialogElement>(null),
     input = useRef<HTMLInputElement>(null);
   const [local, showLocal] = useState(!!initial?.refs?.some((x) => x.id.length === 36));
@@ -368,7 +383,7 @@ export function Library({ initial, close }: { initial?: Binding; close: () => vo
       {history ? (
         <div className="lib-history rs-scroll">
           <h3>最近的分析</h3>
-          <a href="?studio">
+          <a href={urlFor()}>
             打开内置潍坊案例 <ArrowRight />
           </a>
           {!runs.length && <p>尚未从数据集库发起运行</p>}

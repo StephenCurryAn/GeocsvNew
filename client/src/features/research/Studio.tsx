@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ConfigProvider, Drawer, Select, message } from 'antd';
 import {
+  ArrowUpRight,
   BookOpen,
   Boxes,
   Box,
@@ -57,6 +58,8 @@ import { Assistant, Field, Matrix, PlanBar, Workflow } from './Panels';
 import { Library, type Binding } from './Library';
 import './studio.css';
 import './session11.css';
+const FlowEditor = lazy(() => import('./flow/Workflow'));
+const flowMode = new URLSearchParams(location.search).has('flow');
 const requested = new URLSearchParams(location.search).get('run');
 const atlas = new URLSearchParams(location.search).get('atlas');
 
@@ -142,8 +145,11 @@ export default function Studio() {
       try {
         const next = await requestRun();
         if (closed) return;
-        if (requested && next.status === 'succeeded' && !next.features)
-          throw Error('请选择数据集库中的绑定运行');
+        if (requested && next.status === 'succeeded' && !next.features) {
+          const backup = await fetch('/research/units.json').then((r) => r.json());
+          if (closed) return;
+          setPack(backup);
+        }
         if (requested && next.rows && next.features) {
           const coords = next.features.flatMap((f) =>
             f.geometry.type === 'Polygon' ? f.geometry.coordinates.flat() : f.geometry.coordinates.flat(2),
@@ -226,6 +232,8 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const binding = run.binding;
   const title = binding?.title || '潍坊市',
     years = binding?.years || [2018, 2020, 2023];
+  const [editor, editFlow] = useState(flowMode);
+  const [scope, setScope] = useState<string[]>();
   const [immersive, expand] = useState(atlas !== null);
   const [code, track] = useState(firstCode),
     [active, highlight] = useState(false),
@@ -241,12 +249,21 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const [maps] = useState(() => new Set<GLMap>());
   const [search, query] = useState('');
   const [history, remember] = useState<Plan[]>([]);
-  const pack = useMemo(() => {
+  const dataset = useMemo(() => {
     const next = snapshot?.rows ?? run.rows;
     if (!next) return seed;
     const values = new Map(next.map((u) => [u.code, u]));
     return { ...seed, rows: seed.rows.map((u) => ({ ...u, ...values.get(u.code), anchor: u.anchor })) };
   }, [seed, run.rows, snapshot]);
+  const pack = useMemo(() => {
+    if (!scope) return dataset;
+    const keep = new Set(scope);
+    return {
+      ...dataset,
+      rows: dataset.rows.filter((u) => keep.has(u.code)),
+      features: dataset.features.filter((f) => keep.has(f.properties.code)),
+    };
+  }, [dataset, scope]);
   const rows = pack.rows,
     focus = rows.find((u) => u.code === code)!;
   const data = useMemo(
@@ -346,6 +363,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     }
   }
   function reopen(f: Finding) {
+    setScope(f.rows.length < seed.rows.length ? f.rows.map((u) => u.code) : undefined);
     setPlan(f.plan);
     track(f.code);
     setView(f.view);
@@ -398,6 +416,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   }
   const home = () => {
     query('');
+    setScope(undefined);
     setPlan(initial);
     setView(defaultView);
     restore(undefined);
@@ -410,12 +429,17 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     setTab(0);
   };
   const calculate = () => {
+    if (requested && !binding) {
+      location.assign('?studio');
+      return;
+    }
     if (binding) {
       open('数据集库');
       return;
     }
     restore(undefined);
     open('');
+    setScope(undefined);
     void start();
   };
   const planControls = (
@@ -437,6 +461,53 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           ? '挂接结果'
           : '实算结果'
         : '指标快照';
+  const flowId = run.rows && run.runId;
+  function toggleFlow(on: boolean) {
+    if (on && !flowId) {
+      open('形态测度');
+      void toast.info('请先计算或挂接指标，再进入工作流');
+      return;
+    }
+    if (on && snapshot) {
+      restore(undefined);
+      setScope(undefined);
+    }
+    editFlow(on);
+    open('');
+    const url = new URL(location.href);
+    if (on) url.searchParams.set('flow', '');
+    else url.searchParams.delete('flow');
+    window.history.replaceState(null, '', url);
+  }
+  if (editor && flowId)
+    return (
+      <Suspense fallback={<div className="rs-loading">正在载入流程画布…</div>}>
+        <FlowEditor
+          key={flowId}
+          runId={flowId}
+          binding={binding}
+          pack={dataset}
+          title={title}
+          code={code}
+          plan={plan}
+          view={view}
+          close={() => toggleFlow(false)}
+          apply={(p, codes, focusCode) => {
+            setScope(codes.length === dataset.rows.length ? undefined : codes);
+            setPlan(p);
+            track(focusCode);
+            highlight(true);
+            frame([]);
+            split(false);
+            expand(false);
+            openB(true);
+            setTab(0);
+            query('');
+            toggleFlow(false);
+          }}
+        />
+      </Suspense>
+    );
   const quickFind = (
     <Select
       size="small"
@@ -493,6 +564,10 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             </small>
           </div>
           <div className="rs-head-end">
+            <button className="rs-import" title="打开分析工作流" onClick={() => toggleFlow(true)}>
+              <Waypoints />
+              工作流
+            </button>
             <button className="rs-import" onClick={() => open('数据集库')}>
               <FolderInput /> 导入数据
             </button>
@@ -669,6 +744,25 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                   </button>
                 </div>
               </div>
+              {scope && (
+                <button
+                  className="wf-scope-clear"
+                  style={{
+                    position: 'absolute',
+                    left: '1rem',
+                    top: 63,
+                    zIndex: 3,
+                    background: 'var(--panel)',
+                    padding: '6px 10px',
+                  }}
+                  onClick={() => {
+                    setScope(undefined);
+                    reset();
+                  }}
+                >
+                  分支样本 {scope.length} / {dataset.rows.length} · 恢复全部 <X />
+                </button>
+              )}
               {((compare ? [3, 4] : [plan.k]) as (3 | 4)[]).map((k, i) => (
                 <StudioMap
                   key={i}
@@ -885,6 +979,10 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                   )}
                   {tab === 2 && (
                     <>
+                      <button className="rs-text" style={{ margin: 4 }} onClick={() => toggleFlow(true)}>
+                        <Waypoints />
+                        打开流程画布 · 单步重算与分支对比 <ArrowUpRight />
+                      </button>
                       <Workflow
                         running={running}
                         archive={!!run.rows}
@@ -958,6 +1056,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
               <p>潍坊市 · 122 街镇 · 2018 至 2023 年</p>
               <a href="?studio">打开默认分析</a>
               <button onClick={() => open('数据集库')}>选择数据与绑定角色</button>
+              <button onClick={() => toggleFlow(true)}>分析工作流与模板</button>
               <a href="./">进入原始数据与通用分析工作台 ↗</a>
             </>
           )}

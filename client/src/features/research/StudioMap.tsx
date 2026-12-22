@@ -14,6 +14,7 @@ type MapProps = {
   maps: Set<GLMap>;
   focus: Unit;
   selected: Set<string>;
+  group?: Set<string>;
   label?: string;
   onPick: (row: Unit) => void;
   onBrush: (ids: string[]) => void;
@@ -177,10 +178,14 @@ function createLayers(p: MapProps) {
     const rings = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
     return rings.map((ring) => ({ ring, z: height(f) + lift * 0.25, code: f.properties.code }));
   });
-  const outline = (id: string, emphasis: boolean, width: number, color: Color) =>
+  const outline = (id: string, emphasis: boolean, width: number, color: Color, group?: Set<string>) =>
     new PathLayer<(typeof lines)[number]>({
       id,
-      data: emphasis ? lines.filter((d) => d.code === focus.code) : lines,
+      data: group
+        ? lines.filter((d) => group.has(d.code))
+        : emphasis
+          ? lines.filter((d) => d.code === focus.code)
+          : lines,
       getPath: (d) => d.ring.map((t) => [t[0], t[1], d.z] as [number, number, number]),
       widthUnits: 'pixels',
       getWidth: width,
@@ -191,6 +196,12 @@ function createLayers(p: MapProps) {
   return [
     geo,
     outline('edges', false, 0.9, dark ? [175, 224, 255, 186] : [255, 255, 255, 227]),
+    ...(p.group?.size
+      ? [
+          outline('peers-shadow', true, 4.2, [23, 37, 68, 225], p.group),
+          outline('peers', true, 2.3, [255, 255, 255, 255], p.group),
+        ]
+      : []),
     outline('halo', true, 4.5, [28, 55, 98, 145]),
     ...network,
     outline('focus', true, 2.3, [255, 217, 101, 255]),
@@ -223,13 +234,15 @@ export function StudioMap(props: MapProps) {
       prev.dark !== props.dark ||
       prev.pack !== props.pack ||
       prev.focus !== props.focus ||
+      prev.group !== props.group ||
       prev.selected !== props.selected
     )
       overlay.setProps({ layers: createLayers(props) });
   }, [props]);
   useEffect(() => {
     const c = active.current;
-    if (c)
+    // Only one synchronized map should drive the camera animation.
+    if (c && c.map === [...state.current.maps][0])
       c.map.easeTo({ pitch: props.view.solid ? 47 : 0, bearing: props.view.solid ? -13 : 0, duration: 350 });
   }, [props.view.solid]);
   useEffect(() => {
