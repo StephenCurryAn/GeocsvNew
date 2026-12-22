@@ -59,7 +59,8 @@ import { Library, type Binding } from './Library';
 import './studio.css';
 import './session11.css';
 const FlowEditor = lazy(() => import('./flow/Workflow'));
-const flowMode = new URLSearchParams(location.search).has('flow');
+const flowMode =
+  new URLSearchParams(location.search).has('flow') || new URLSearchParams(location.search).has('copilot');
 const requested = new URLSearchParams(location.search).get('run');
 const atlas = new URLSearchParams(location.search).get('atlas');
 
@@ -233,7 +234,10 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const title = binding?.title || '潍坊市',
     years = binding?.years || [2018, 2020, 2023];
   const [editor, editFlow] = useState(flowMode);
+  const [draft, promptFlow] = useState('');
   const [scope, setScope] = useState<string[]>();
+  const [viaStudio, via] = useState(false),
+    [returnBranch, rememberBranch] = useState<string>();
   const [immersive, expand] = useState(atlas !== null);
   const [code, track] = useState(firstCode),
     [active, highlight] = useState(false),
@@ -315,6 +319,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   function apply(p: Plan, action?: string, q?: string) {
     if (JSON.stringify(p) !== JSON.stringify(plan)) {
       remember((h) => [plan, ...h].slice(0, 15));
+      rememberBranch(undefined);
       setPlan(p);
     }
     if (action === 'top') onPick(pivot(rows, p).ranking[0].list[0]);
@@ -364,6 +369,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   }
   function reopen(f: Finding) {
     setScope(f.rows.length < seed.rows.length ? f.rows.map((u) => u.code) : undefined);
+    rememberBranch(undefined);
     setPlan(f.plan);
     track(f.code);
     setView(f.view);
@@ -416,6 +422,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   }
   const home = () => {
     query('');
+    rememberBranch(undefined);
     setScope(undefined);
     setPlan(initial);
     setView(defaultView);
@@ -439,6 +446,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     }
     restore(undefined);
     open('');
+    rememberBranch(undefined);
     setScope(undefined);
     void start();
   };
@@ -462,7 +470,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           : '实算结果'
         : '指标快照';
   const flowId = run.rows && run.runId;
-  function toggleFlow(on: boolean) {
+  function toggleFlow(on: boolean, assistant = false) {
     if (on && !flowId) {
       open('形态测度');
       void toast.info('请先计算或挂接指标，再进入工作流');
@@ -470,13 +478,18 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     }
     if (on && snapshot) {
       restore(undefined);
+      rememberBranch(undefined);
       setScope(undefined);
     }
+    via(on);
     editFlow(on);
     open('');
     const url = new URL(location.href);
     if (on) url.searchParams.set('flow', '');
     else url.searchParams.delete('flow');
+    if (on && assistant) url.searchParams.set('copilot', '');
+    else url.searchParams.delete('copilot');
+    if (!on) promptFlow('');
     window.history.replaceState(null, '', url);
   }
   if (editor && flowId)
@@ -484,6 +497,9 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
       <Suspense fallback={<div className="rs-loading">正在载入流程画布…</div>}>
         <FlowEditor
           key={flowId}
+          draft={draft}
+          fromStudio={viaStudio}
+          preferred={returnBranch}
           runId={flowId}
           binding={binding}
           pack={dataset}
@@ -492,7 +508,8 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           plan={plan}
           view={view}
           close={() => toggleFlow(false)}
-          apply={(p, codes, focusCode) => {
+          apply={(p, codes, focusCode, branchId) => {
+            rememberBranch(branchId);
             setScope(codes.length === dataset.rows.length ? undefined : codes);
             setPlan(p);
             track(focusCode);
@@ -756,6 +773,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                     padding: '6px 10px',
                   }}
                   onClick={() => {
+                    rememberBranch(undefined);
                     setScope(undefined);
                     reset();
                   }}
@@ -1028,6 +1046,10 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                 </button>
               </div>
               <Assistant
+                workflow={(text) => {
+                  promptFlow(text);
+                  toggleFlow(true, true);
+                }}
                 focus={focus}
                 plan={plan}
                 data={data}

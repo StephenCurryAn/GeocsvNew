@@ -16,6 +16,7 @@ import {
   Play,
   Save,
   Split,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -25,6 +26,7 @@ import { fields, initial, signed, type Pack, type Plan, type View } from '../piv
 import { Library, type Binding } from '../Library';
 import { Canvas } from './Canvas';
 import { Inspector } from './Inspector';
+import { Copilot, type Turn } from './Copilot';
 import { BranchCompare } from './Compare';
 import {
   params,
@@ -49,6 +51,9 @@ import './editor.css';
 
 const empty: Document = { graph: null, outputs: {}, revision: 0, history: [] };
 type Props = {
+  draft: string;
+  fromStudio: boolean;
+  preferred?: string;
   pack: Pack;
   runId: string;
   title: string;
@@ -57,7 +62,7 @@ type Props = {
   view: View;
   binding?: Binding;
   close: () => void;
-  apply: (plan: Plan, codes: string[], focus: string) => void;
+  apply: (plan: Plan, codes: string[], focus: string, id: string) => void;
 };
 const prebuilt = [
   { name: '分组敏感性', description: '对比三分位与四分位，检查小样本格。', graph: preset() },
@@ -72,7 +77,20 @@ type Past = { node: Step; output: Output };
 type Run = { id: string; title: string; date: string; count: number; revision: number };
 
 const first = (graph: Graph) => branches(graph)[0]?.id ?? graph.nodes[0].id;
-export default function Workflow({ pack, runId, title, plan, code, view, binding, close, apply }: Props) {
+export default function Workflow({
+  draft,
+  fromStudio,
+  preferred,
+  pack,
+  runId,
+  title,
+  plan,
+  code,
+  view,
+  binding,
+  close,
+  apply,
+}: Props) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [doc, save] = useState(empty),
     [g, draw] = useState(() => preset(plan)),
@@ -80,7 +98,12 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
   const [undo, push] = useState<Graph[]>([]),
     [redo, queue] = useState<Graph[]>([]),
     [fit, refit] = useState(0);
-  const [tab, go] = useState<'flow' | 'compare' | 'history'>('flow'),
+  const [startAI] = useState(() => new URLSearchParams(location.search).has('copilot'));
+  const [pair, setPair] = useState<string[]>(),
+    [input, compose] = useState(draft);
+  const [turns, setTurns] = useState<Turn[]>([]),
+    [semantic, model] = useState(false);
+  const [tab, setTab] = useState<'flow' | 'compare' | 'history' | 'copilot'>(startAI ? 'copilot' : 'flow'),
     [templates, show] = useState(false),
     [catalog, library] = useState(false),
     [list, setList] = useState<Template[]>([]),
@@ -94,6 +117,13 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
     [ready, setReady] = useState(false);
   const [focusCode, track] = useState(code),
     [action, confirm] = useState<{ text: string; yes: () => void }>();
+  function go(next: typeof tab) {
+    setTab(next);
+    const url = new URL(location.href);
+    if (next === 'copilot') url.searchParams.set('copilot', '');
+    else url.searchParams.delete('copilot');
+    history.replaceState(history.state, '', url);
+  }
   const upload = useRef<HTMLInputElement>(null);
   const focus = pack.rows.find((r) => r.code === focusCode) ?? pack.rows[0];
   const n = g.nodes.find((s) => s.id === selected) ?? g.nodes[0],
@@ -107,13 +137,16 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
     let dead = false;
     async function load() {
       try {
-        const [d, t, r] = await Promise.all([
+        const [d, t, r, chat] = await Promise.all([
           request<Document>(runId),
           request<{ templates: Template[] }>('templates'),
           request<{ flows: Run[] }>(''),
+          request<{ turns: Turn[]; semantic: boolean }>(runId + '/dialogue'),
         ]);
         if (dead) return;
         save(d);
+        setTurns(chat.turns);
+        model(chat.semantic);
         setList(t.templates);
         setRuns(r.flows);
         const saved = t.templates.find((item) => item.id === presetId);
@@ -127,7 +160,19 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
         }
         if (graph) {
           draw(graph);
-          select(first(graph));
+          const recent = chat.turns[0];
+          if (fromStudio && !saved) {
+            const available = branches(graph);
+            const goal =
+              available.find((s) => s.id === preferred) ??
+              available.find((s) => Object.entries(plan).every(([k, v]) => s.params[k as keyof Plan] === v));
+            select(goal?.id ?? first(graph));
+          } else if (startAI && recent && d.outputs[recent.b.node]?.id === recent.b.artifact && !saved) {
+            select(recent.b.node);
+            track(recent.focus);
+            if (recent.a.node !== recent.b.node && d.outputs[recent.a.node]?.id === recent.a.artifact)
+              setPair([recent.a.node, recent.b.node]);
+          } else select(first(graph));
           refit((f) => f + 1);
         }
         if (saved) tell('模板已绑定当前数据，运行或保存后写入本次流程');
@@ -143,7 +188,7 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
     return () => {
       dead = true;
     };
-  }, [runId, presetId]);
+  }, [runId, presetId, startAI, fromStudio, preferred, plan]);
   useEffect(() => {
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -300,7 +345,8 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
   }
   function useBranch(p: Branch) {
     const codes = out[p.id]?.cells?.flatMap((c) => c.codes) ?? [];
-    if (codes.length) leave(() => apply(p.params, codes, codes.includes(focus.code) ? focus.code : codes[0]));
+    if (codes.length)
+      leave(() => apply(p.params, codes, codes.includes(focus.code) ? focus.code : codes[0], p.id));
   }
   async function openArtifact(key: string) {
     wait('读取历史结果');
@@ -329,12 +375,17 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
           <small> {pack.rows.length} 个单元</small>
         </span>
         <nav>
-          {(['flow', 'compare', 'history'] as const).map((id, i) => {
-            const Icon = [GitBranch, Split, History][i];
+          {(['flow', 'copilot', 'compare', 'history'] as const).map((id, i) => {
+            const Icon = [GitBranch, Sparkles, Split, History][i];
             return (
-              <button key={id} className={tab === id ? 'active' : ''} onClick={() => go(id)}>
+              <button
+                key={id}
+                disabled={!!busy}
+                className={tab === id ? 'active' : ''}
+                onClick={() => go(id)}
+              >
                 <Icon />
-                {['流程画布', '分支对比', '运行记录'][i]}
+                {['流程画布', 'AI 研究', '分支对比', '运行记录'][i]}
               </button>
             );
           })}
@@ -422,8 +473,61 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
             />
           </>
         )}
+        {tab === 'copilot' && (
+          <Copilot
+            g={g}
+            runId={runId}
+            revision={doc.revision}
+            pack={pack}
+            view={view}
+            dark={dark}
+            focus={focus}
+            setFocus={track}
+            outputs={out}
+            selected={n}
+            select={select}
+            turns={turns}
+            semantic={semantic}
+            input={input}
+            compose={compose}
+            locked={locked}
+            wait={wait}
+            ready={!changed && !!doc.graph && count === g.nodes.length}
+            prepare={() => execute('all')}
+            receive={(d, t) => {
+              if (d.executed?.length) {
+                push((prev) => [...prev.slice(-39), g]);
+                queue([]);
+                draw(d.graph!);
+                save(d);
+                refit((f) => f + 1);
+              }
+              setTurns((current) => [t, ...current].slice(0, 60));
+              select(t.b.node);
+              track(t.focus);
+              fail('');
+              if (t.a.node !== t.b.node) setPair([t.a.node, t.b.node]);
+              tell(
+                t.executed.length
+                  ? '已执行 ' + t.executed.length + ' 步 · 已保留原分支'
+                  : '已读取现有结果 · 未重复计算',
+              );
+            }}
+            apply={useBranch}
+            canvas={() => go('flow')}
+            compare={(a, b) => {
+              setPair([a, b]);
+              go('compare');
+            }}
+            inspect={(id) => {
+              go('history');
+              void openArtifact(id);
+            }}
+          />
+        )}
         {tab === 'compare' && (
           <BranchCompare
+            pairIds={pair?.every((id) => branches(g).some((b) => b.id === id)) ? pair : undefined}
             g={g}
             outputs={out}
             pack={pack}
@@ -549,7 +653,12 @@ export default function Workflow({ pack, runId, title, plan, code, view, binding
         ) : error ? (
           <span role="alert">{error}</span>
         ) : (
-          <span role="status">{note || '拖动端口重连输入 · 拖动空白处平移 · 滚轮缩放'}</span>
+          <span role="status">
+            {note ||
+              (tab === 'copilot'
+                ? '追问继承当前分支 · 结果按数据版本保存'
+                : '拖动端口重连输入 · 拖动空白处平移 · 滚轮缩放')}
+          </span>
         )}
         <small>数据版本 {runId.slice(0, 8)}</small>
       </footer>

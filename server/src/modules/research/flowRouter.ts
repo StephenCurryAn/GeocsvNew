@@ -1,3 +1,6 @@
+import { semanticAvailable } from './copilotSemantic';
+import { contextualize, compile, evidence } from './copilot';
+import { planIntent, type Current } from './copilotIntent';
 import { Router } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +15,17 @@ import {
   type Entry,
   type Row,
 } from './flowEngine';
+type Advice = {
+  question: string;
+  focus: string;
+  plan: ReturnType<typeof compile>;
+  parsed: Awaited<ReturnType<typeof planIntent>>;
+};
 const schema = `
+CREATE TABLE IF NOT EXISTS geocsv_research_dialogue(
+ id bigserial PRIMARY KEY, run_id uuid NOT NULL REFERENCES geocsv_research_runs(id), turn jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS research_dialogue_run ON geocsv_research_dialogue(run_id,id DESC);
 CREATE TABLE IF NOT EXISTS geocsv_research_flows(
  run_id uuid PRIMARY KEY REFERENCES geocsv_research_runs(id),graph jsonb NOT NULL,
  revision integer NOT NULL DEFAULT 0,outputs jsonb NOT NULL DEFAULT '{}',history jsonb NOT NULL DEFAULT '[]'
@@ -145,7 +158,59 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       respond(res, e);
     }
   });
-  async function save(id: string, body: unknown, execute: boolean) {
+  const dialogue = async (id: string) =>
+    (
+      await pool.query(
+        'SELECT turn FROM geocsv_research_dialogue WHERE run_id=$1 ORDER BY id DESC LIMIT 60',
+        [id],
+      )
+    ).rows.map((r) => r.turn);
+  router.get('/research/flows/:runId/dialogue', async (req, res) => {
+    try {
+      await ready();
+      await exists(pool, req.params.runId);
+      res.json({ semantic: semanticAvailable(), turns: await dialogue(req.params.runId) });
+    } catch (e) {
+      respond(res, e);
+    }
+  });
+  router.post('/research/flows/:runId/dialogue', async (req, res) => {
+    try {
+      const id = req.params.runId;
+      if (!exact(req.body, ['question', 'base', 'focus', 'revision', 'previous', 'mode']))
+        throw Error('请求格式无效');
+      const { question, base, previous, focus, revision, mode } = req.body;
+      if (
+        typeof question !== 'string' ||
+        !question.trim() ||
+        question.length > 500 ||
+        typeof focus !== 'string' ||
+        !['auto', 'local', 'model'].includes(mode)
+      )
+        throw Error('请输入有效问题');
+      await ready();
+      await exists(pool, id);
+      const state = await read(pool, id);
+      if (revision !== state.revision) throw new HttpError(409, '工作流已更新，请刷新后重新选择分支。');
+      const g = state.graph,
+        branch = g?.nodes.find((n) => n.id === base && n.kind === 'pivot');
+      if (!g || !branch || g.nodes.some((n) => !state.outputs[n.id]))
+        throw Error('请先运行流程并选择有效的透视分支。');
+      // Plan before taking the database lock, then recheck the revision in save().
+      const parsed = await planIntent(contextualize(question, g, branch), branch.params as Current, mode);
+      const plan = compile(g, base, previous, parsed.intent);
+      const doc = await save(id, { graph: plan.graph, revision, target: 'all', mode: 'all' }, true, {
+        question,
+        focus,
+        plan,
+        parsed,
+      });
+      res.json(doc);
+    } catch (e) {
+      respond(res, e);
+    }
+  });
+  async function save(id: string, body: unknown, execute: boolean, advice?: Advice) {
     if (
       !record(body) ||
       !exact(body, execute ? ['graph', 'revision', 'target', 'mode'] : ['graph', 'revision']) ||
@@ -168,6 +233,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       let outputs = invalidate(graph, state.outputs, changedNodes(state.graph, graph));
       let executed: string[] = [],
         entries: Entry[] = [];
+      let turn;
       if (execute) {
         const q = await db.query(
           'SELECT metrics FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
@@ -183,6 +249,34 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
         outputs = result.outputs;
         executed = result.executed;
         entries = result.entries;
+        if (advice) {
+          const { plan, parsed, focus, question } = advice;
+          turn = {
+            id: randomUUID(),
+            question,
+            source: parsed.source,
+            intent: parsed.intent,
+            createdAt: new Date().toISOString(),
+            executed,
+            revision: state.revision + Number(executed.length > 0),
+            ...evidence(
+              plan,
+              outputs,
+              q.rows.map((r) => r.metrics),
+              focus,
+              parsed.intent,
+              question,
+            ),
+          };
+          await db.query('INSERT INTO geocsv_research_dialogue(run_id,turn) VALUES($1,$2)', [
+            id,
+            JSON.stringify(turn),
+          ]);
+          if (!executed.length) {
+            await db.query('COMMIT');
+            return { ...state, executed, turn };
+          }
+        }
         for (const nodeId of executed) {
           const node = graph.nodes.find((n) => n.id === nodeId)!;
           const output = outputs[nodeId];
@@ -200,7 +294,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
         [id, graph, revision, JSON.stringify(outputs), JSON.stringify(history)],
       );
       await db.query('COMMIT');
-      return { graph, revision, outputs, history, executed };
+      return { graph, revision, outputs, history, executed, turn };
     } catch (e) {
       await db.query('ROLLBACK');
       throw e;

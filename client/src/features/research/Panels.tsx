@@ -206,6 +206,7 @@ type Patch = Partial<Plan> & { action?: 'top' | 'compare' | 'track' | 'explain' 
 type Suggestion = { patch: Patch; source: 'rules' | 'model'; question: string; before: Plan };
 const title = (k: number) => (k === 3 ? '三分位' : '四分位');
 export function Assistant({
+  workflow,
   focus,
   plan,
   data,
@@ -227,6 +228,7 @@ export function Assistant({
   clear: () => void;
   brush: Unit[];
   showList: () => void;
+  workflow: (text: string) => void;
 }) {
   const [text, input] = useState(''),
     [pending, set] = useState<Suggestion>(),
@@ -243,6 +245,11 @@ export function Assistant({
   const actionNames = { top: '定位最高组', compare: '并排比较两版', track: '追踪街镇', explain: '查看口径' };
   async function ask(question: string) {
     if (!question.trim() || busy) return;
+    // The quick preview cannot represent filters, branch lineage or diagnosis changes.
+    if (/分支|去掉|排除|剔除|筛选|只保留|下限|上限|大于|小于|低于|高于|阈值|重算|前后差异|改成\s*\d+|[<>≥≤]/.test(question)) {
+      workflow(question);
+      return;
+    }
     set(undefined);
     wait(true);
     tell('');
@@ -368,6 +375,9 @@ export function Assistant({
         ))}
       </div>
       <div className="rs-chat">
+        <button className="rs-copilot-entry" onClick={() => workflow(text)}>
+          <Sparkles /> {text.trim() ? '带到 AI 工作流追问' : 'AI 追问 · 分支实验'} <ArrowRight />
+        </button>
         {pending && patch && (
           <div className="rs-pending">
             <div className="rs-line">

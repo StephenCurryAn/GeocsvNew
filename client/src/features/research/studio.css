@@ -912,6 +912,25 @@
   outline: 0 !important;
   font-size: 12px;
 }
+.rs-chat button.rs-copilot-entry {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  margin-bottom: 9px;
+  border-radius: 7px;
+  background: linear-gradient(105deg, color-mix(in srgb, #7244ff 11%, var(--panel)), color-mix(in srgb, #00bfd2 11%, var(--panel)));
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.rs-copilot-entry svg:first-child {
+  color: var(--accent);
+}
+.rs-copilot-entry svg:last-child {
+  margin-left: auto;
+}
 .rs-chat form:focus-within {
   border-color: var(--accent);
 }

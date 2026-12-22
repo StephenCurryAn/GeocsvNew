@@ -16,6 +16,7 @@ import {
 } from './model';
 
 export function BranchCompare({
+  pairIds,
   g,
   outputs,
   pack,
@@ -26,6 +27,7 @@ export function BranchCompare({
   apply,
   back,
 }: {
+  pairIds?: string[];
   g: Graph;
   outputs: Outputs;
   pack: Pack;
@@ -37,8 +39,8 @@ export function BranchCompare({
   back: () => void;
 }) {
   const ps = branches(g),
-    [a, setA] = useState(ps[0]?.id),
-    [b, setB] = useState(ps[1]?.id);
+    [a, setA] = useState(pairIds?.[0] ?? ps[0]?.id),
+    [b, setB] = useState(pairIds?.[1] ?? ps[1]?.id);
   const [solid, change] = useState(false),
     [maps] = useState(() => new Set<GLMap>());
   const [groupOnly, highlight] = useState(false);

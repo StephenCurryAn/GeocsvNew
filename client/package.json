@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test:research": "node --experimental-strip-types --test tests/researchPivot.test.mjs tests/workflowModel.test.mjs",
+    "test:research": "node --experimental-strip-types --test tests/researchPivot.test.mjs tests/workflowModel.test.mjs tests/researchIdeas.test.mjs",
     "test:analysis": "node --experimental-strip-types --test tests/runHistoryStore.test.mjs",
     "test:pipeline": "node --experimental-strip-types --test tests/pipelineStream.test.mjs",
     "test:basemaps": "node --experimental-strip-types --test tests/basemaps.test.mjs",
