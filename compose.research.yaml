@@ -1,0 +1,22 @@
+services:
+  research-db:
+    image: geocsv-local-db
+    build:
+      context: .
+      dockerfile: deploy/docker/db.Dockerfile
+    environment:
+      POSTGRES_DB: geocsv
+      POSTGRES_USER: geocsv
+      POSTGRES_PASSWORD: geocsv_local_dev
+    ports:
+      - "127.0.0.1:5458:5432"
+    volumes:
+      - research-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U geocsv -d geocsv"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+volumes:
+  research-database:
+

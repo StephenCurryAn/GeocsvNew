@@ -1,14 +1,17 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
 import WorkbenchTheme from './layouts/WorkbenchTheme';
 import { AnalysisWorkspaceProvider } from './features/analysis/components/AnalysisWorkspace';
 
+const ResearchStudio = lazy(() => import('./features/research/Studio'));
+const research = new URLSearchParams(location.search).has('studio');
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
         <WorkbenchTheme>
-            <AnalysisWorkspaceProvider><App /></AnalysisWorkspaceProvider>
+            {research ? <Suspense fallback="正在载入研究工作台…"><ResearchStudio /></Suspense>
+                : <AnalysisWorkspaceProvider><App /></AnalysisWorkspaceProvider>}
         </WorkbenchTheme>
     </StrictMode>,
 );

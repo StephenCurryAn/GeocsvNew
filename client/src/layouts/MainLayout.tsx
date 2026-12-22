@@ -151,6 +151,7 @@ export default function MainLayout({ workspace, map, models, table, assistant }:
                                 {key === 'results' && result?.run?.artifactId && <span className="workbench-result-dot" aria-hidden="true" />}
                             </button>
                         ))}
+                        <a href="?studio" style={{marginLeft:'auto',fontSize:12,color:'var(--workbench-accent)'}}>城市形态工作台 ↗</a>
                     </div>
                     <div className="workbench-view-stack">
                         <div id="workbench-view-map" className="workbench-map-layout" role="tabpanel" aria-labelledby="workbench-tab-map"

@@ -1,0 +1,46 @@
+param(
+    [string]$LandScope = 'D:\Land\LandCodex\landscope',
+    [string]$Config = 'D:\GeoCSV\.env',
+    [switch]$Prepare
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$env:LANDSCOPE_ROOT = (Resolve-Path $LandScope).Path
+if (!$env:MORPH_PYTHON) { $env:MORPH_PYTHON = "$env:LANDSCOPE_ROOT\.analysis\Scripts\python.exe" }
+if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
+$env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
+$env:PORT = '3000'
+$env:RESEARCH_LOCAL_ONLY = '1'
+$node = (Get-Command node).Source
+Push-Location $root
+try {
+    if (Get-NetTCPConnection -State Listen -LocalPort 3000,5173 -ErrorAction SilentlyContinue) {
+        throw 'Port 3000 or 5173 in use. Check existing services before launching this checkout.'
+    }
+    foreach ($dir in 'client','server') {
+        if (!(Test-Path "$dir\node_modules")) {
+            npm --prefix $dir ci
+            if ($LASTEXITCODE) { throw "npm ci failed in $dir" }
+        }
+    }
+    if ($Prepare -or !(Test-Path client/public/research/units.json) -or !(Test-Path client/public/research/context.geojson)) {
+        & $env:MORPH_PYTHON -B scripts/prepare_research.py
+        if ($LASTEXITCODE) { throw 'Display pack preparation failed' }
+    }
+    docker compose -f compose.yaml -f compose.research.yaml up -d --wait research-db
+    if ($LASTEXITCODE) { throw 'Start Docker Desktop and check the database' }
+    New-Item -ItemType Directory -Force -Path .tmp | Out-Null
+    $api = Start-Process -FilePath $node -ArgumentList '-r','ts-node/register','src/index.ts' -WorkingDirectory "$root\server" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\express.log" -RedirectStandardError "$root\.tmp\express.err" -PassThru
+    $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5173','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
+    Write-Output "API PID $($api.Id), web PID $($web.Id)"
+    foreach ($attempt in 1..50) {
+        if ($api.HasExited -or $web.HasExited) { throw 'Service exited. See .tmp logs.' }
+        Start-Sleep -Seconds 1
+        try {
+            $status = Invoke-RestMethod 'http://127.0.0.1:5173/api/research/status' -TimeoutSec 3
+            if ($status.status) { Write-Output 'http://127.0.0.1:5173/?studio'; return }
+        } catch { continue }
+    }
+    throw 'Service startup timed out. See .tmp logs.'
+} finally { Pop-Location }

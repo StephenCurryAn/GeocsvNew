@@ -25,6 +25,8 @@ import { createAnalysisRouter } from './modules/analysis/router';
 import { createSpatialPivotRouter } from './modules/spatialPivot/router';
 import { createBasemapRouter } from './modules/basemaps/router';
 import { createProfessionalModelRouter } from './modules/professionalModels/router';
+import { createResearchRouter } from './modules/research/router';
+import { createResearchAssistantRouter } from './modules/research/assistant';
 
 const app = express();
 // http://localhost:3000
@@ -64,6 +66,8 @@ app.use('/api', createScenePlannerRouter(pool, analysis));
 app.use('/api', createWorkflowRouter(analysis));
 app.use('/api', createAnalysisRouter(pool, analysis));
 app.use('/api', createSpatialPivotRouter(pool, analysis));
+app.use('/api', createResearchRouter(pool));
+app.use('/api', createResearchAssistantRouter());
 
 // 3. 测试路由
 app.get('/api/health', (req: Request, res: Response) => {
@@ -81,7 +85,7 @@ const start = async () => {
     await migrateScenes(pool);
     await analysis.start();
 
-    const server = app.listen(PORT);
+    const server = process.env.RESEARCH_LOCAL_ONLY === '1' ? app.listen(PORT, '127.0.0.1') : app.listen(PORT);
     await once(server, 'listening');
 
     let closing = false;
