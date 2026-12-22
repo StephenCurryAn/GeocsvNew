@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
+import { catalogRouter, assetSchema, bind } from './catalog';
 import { researchLocalAccess } from './access';
 
 // One database lock protects the active run across application instances.
@@ -23,11 +24,12 @@ export function createResearchRouter(pool: Pool) {
   const router = Router();
   let initialized: Promise<unknown> | undefined;
   const init = () =>
-    (initialized ??= pool.query(schema).catch((error) => {
+    (initialized ??= pool.query(schema + assetSchema).catch((error) => {
       initialized = undefined;
       throw error;
     }));
-  const latest = async () => {
+  router.use(catalogRouter(pool, init));
+  const latest = async (runId?: string) => {
     await init();
     const client = await pool.connect();
     try {
@@ -44,65 +46,91 @@ export function createResearchRouter(pool: Pool) {
     } finally {
       client.release();
     }
-    const r = await pool.query('SELECT * FROM geocsv_research_runs ORDER BY created_at DESC LIMIT 1');
+    const r = runId
+      ? await pool.query('SELECT * FROM geocsv_research_runs WHERE id=$1', [runId])
+      : await pool.query(
+          'SELECT * FROM geocsv_research_runs WHERE binding IS NULL ORDER BY created_at DESC LIMIT 1',
+        );
     if (!r.rows.length) return { status: 'idle', progress: 0 };
     const run = r.rows[0];
-    const result: Record<string, unknown> = { status: run.status, progress: run.progress, runId: run.id };
+    const result: Record<string, unknown> = {
+      status: run.status,
+      progress: run.progress,
+      runId: run.id,
+      binding: run.binding,
+    };
     if (run.error) result.error = run.error;
     if (run.status === 'succeeded') {
       const rows = await pool.query(
-        'SELECT metrics FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
+        'SELECT metrics' +
+          (run.binding ? ', ST_AsGeoJSON(geom,7)::json AS geometry' : '') +
+          ' FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
         [run.id],
       );
       result.rows = rows.rows.map((r) => r.metrics);
+      if (run.binding)
+        result.features = rows.rows.map((r) => ({
+          type: 'Feature',
+          geometry: r.geometry,
+          properties: { code: r.metrics.code },
+        }));
     }
     return result;
   };
 
-  async function execute(client: PoolClient, id: string) {
+  type Inputs = Awaited<ReturnType<typeof bind>>;
+  async function execute(client: PoolClient, id: string, inputs?: Inputs) {
     try {
       const root = process.env.LANDSCOPE_ROOT;
-      if (!root) throw new Error('请配置 LANDSCOPE_ROOT');
-      const python = process.env.MORPH_PYTHON || 'python';
-      const script = path.resolve(process.cwd(), '../python_engine/research_morphology.py');
-      const child = spawn(python, ['-B', '-u', script], {
-        env: { ...process.env, LANDSCOPE_ROOT: root, PYTHONIOENCODING: 'utf-8' },
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let rows: Array<Record<string, any>> | undefined;
-      let stderr = '';
-      child.stderr.on('data', (chunk) => {
-        stderr = (stderr + String(chunk)).slice(-4000);
-      });
-      const lines = readline.createInterface({ input: child.stdout });
-      let parseError: Error | undefined;
-      let writes = Promise.resolve();
-      lines.on('line', (line) => {
-        try {
-          const msg = JSON.parse(line);
-          if (Array.isArray(msg.rows)) rows = msg.rows;
-          if (Number.isInteger(msg.progress) && msg.progress >= 0 && msg.progress < 100) {
-            writes = writes.then(async () => {
-              await pool.query(
-                "UPDATE geocsv_research_runs SET progress=$2 WHERE id=$1 AND status='running'",
-                [id, msg.progress],
-              );
-            });
+      let rows: Array<Record<string, unknown>> | undefined = inputs?.rows;
+      if (!rows) {
+        if (!root && !inputs) throw new Error('请配置 LANDSCOPE_ROOT');
+        const python = process.env.MORPH_PYTHON || 'python';
+        const script = path.resolve(process.cwd(), '../python_engine/research_morphology.py');
+        const child = spawn(python, ['-B', '-u', script, ...(inputs ? ['--bound'] : [])], {
+          env: { ...process.env, LANDSCOPE_ROOT: root, PYTHONIOENCODING: 'utf-8' },
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        child.stdin.on('error', () => {});
+        child.stdin.end(inputs ? JSON.stringify(inputs.worker) : '');
+        let stderr = '';
+        child.stderr.on('data', (chunk) => {
+          stderr = (stderr + String(chunk)).slice(-4000);
+        });
+        const lines = readline.createInterface({ input: child.stdout });
+        let parseError: Error | undefined;
+        let writes = Promise.resolve();
+        lines.on('line', (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (Array.isArray(msg.rows)) rows = msg.rows;
+            if (Number.isInteger(msg.progress) && msg.progress >= 0 && msg.progress < 100) {
+              writes = writes.then(async () => {
+                await pool.query(
+                  "UPDATE geocsv_research_runs SET progress=$2 WHERE id=$1 AND status='running'",
+                  [id, msg.progress],
+                );
+              });
+            }
+          } catch {
+            parseError = new Error('计算进程输出格式错误');
           }
-        } catch {
-          parseError = new Error('计算进程输出格式错误');
-        }
-      });
-      await new Promise<void>((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', (code) =>
-          code === 0 ? resolve() : reject(new Error(stderr || '计算进程退出 ' + code)),
-        );
-      });
-      await writes;
-      if (parseError) throw parseError;
-      if (!rows || rows.length !== 122 || new Set(rows.map((r) => r.code)).size !== 122)
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once('error', reject);
+          child.once('close', (code) =>
+            code === 0 ? resolve() : reject(new Error(stderr || '计算进程退出 ' + code)),
+          );
+        });
+        await writes;
+        if (parseError) throw parseError;
+      }
+      if (
+        !rows ||
+        rows.length !== (inputs?.expected ?? 122) ||
+        new Set(rows.map((r) => r.code)).size !== rows.length
+      )
         throw new Error('计算结果缺少街镇或包含重复代码');
       const metrics = ['base', 'edge', 'road', 'junction', 'distance', 'shareChange'];
       const invalid = rows.find((r) => metrics.some((field) => !Number.isFinite(r[field])));
@@ -118,6 +146,11 @@ export function createResearchRouter(pool: Pool) {
         `,
           [id, JSON.stringify(rows)],
         );
+        const bad = await client.query(
+          'SELECT unit_code FROM geocsv_research_units WHERE run_id=$1 AND (ST_IsEmpty(geom) OR NOT ST_IsValid(geom)) LIMIT 1',
+          [id],
+        );
+        if (bad.rows.length) throw Error('无有效面几何 · ' + bad.rows[0].unit_code);
         await client.query(
           "UPDATE geocsv_research_runs SET status='succeeded',progress=100,completed_at=now() WHERE id=$1",
           [id],
@@ -143,7 +176,21 @@ export function createResearchRouter(pool: Pool) {
 
   router.get('/research/status', researchLocalAccess, async (_req, res) => {
     try {
-      res.json(await latest());
+      const id = _req.query.id;
+      if (
+        id !== undefined &&
+        (typeof id !== 'string' ||
+          !/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(id))
+      ) {
+        res.status(400).json({ error: '无效的运行编号' });
+        return;
+      }
+      const result = await latest(id);
+      if (id && result.status === 'idle') {
+        res.status(404).json({ error: '未找到该运行' });
+        return;
+      }
+      res.json(result);
     } catch (error) {
       res.status(500).json({ error: String(error) });
     }
@@ -153,13 +200,22 @@ export function createResearchRouter(pool: Pool) {
     let locked = false;
     try {
       await init();
+      let inputs: Inputs | undefined;
+      if (_req.body && Object.keys(_req.body).length) {
+        try {
+          inputs = await bind(pool, _req.body.binding);
+        } catch (error) {
+          res.status(400).json({ error: error instanceof Error ? error.message : '角色绑定失败' });
+          return;
+        }
+      }
       client = await pool.connect();
       const lock = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [LOCK]);
       locked = lock.rows[0].locked;
       if (!locked) {
         client.release();
         client = undefined;
-        res.json(await latest());
+        res.status(409).json({ error: '已有计算正在运行，请稍后重试' });
         return;
       }
       // A previous process may have exited while its run was in progress.
@@ -167,11 +223,14 @@ export function createResearchRouter(pool: Pool) {
         "UPDATE geocsv_research_runs SET status='failed',error='计算进程已中断',completed_at=now() WHERE status='running'",
       );
       const id = randomUUID();
-      await client.query("INSERT INTO geocsv_research_runs(id,status) VALUES ($1,'running')", [id]);
+      await client.query("INSERT INTO geocsv_research_runs(id,status,binding) VALUES ($1,'running',$2)", [
+        id,
+        inputs?.binding ?? null,
+      ]);
       const held = client;
       client = undefined;
       locked = false;
-      void execute(held, id).catch((error) => console.error('[research]', error));
+      void execute(held, id, inputs).catch((error) => console.error('[research]', error));
       res.json({ status: 'running', progress: 0, runId: id });
     } catch (error) {
       if (client) {

@@ -1,0 +1,717 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Database,
+  Layers,
+  Route,
+  UploadCloud,
+  X,
+  Check,
+  Search,
+  ArrowRight,
+  History,
+  Table2,
+  Grid3x3,
+  FilePlus2,
+  Play,
+  MapPinned,
+  LoaderCircle,
+} from 'lucide-react';
+import { metrics, fields } from './pivot';
+
+type Kind = 'boundary' | 'roads' | 'raster' | 'table';
+type Asset = {
+  id: string;
+  name: string;
+  kind: Kind;
+  version: number;
+  bytes: number;
+  fields: string[];
+  count?: number;
+  crs?: string;
+  bounds?: number[];
+  resolution?: number;
+  width?: number;
+  height?: number;
+  digest: string;
+  year?: number;
+  builtin?: boolean;
+  sample?: Record<string, string>[];
+};
+export type Binding = {
+  title: string;
+  mode: 'compute' | 'join';
+  boundary: string;
+  code: string;
+  name: string;
+  county: string;
+  roads: string;
+  major: string;
+  rasters: string[];
+  years: number[];
+  built: number;
+  excluded: number[];
+  table: string;
+  mapping: Record<string, string>;
+  refs?: Pick<Asset, 'name' | 'version' | 'digest' | 'id'>[];
+};
+const defaults: Binding = {
+  title: '潍坊市',
+  mode: 'compute',
+  boundary: 'town',
+  code: 'code',
+  name: 'name',
+  county: 'county',
+  roads: 'osm',
+  major: '',
+  rasters: ['lc2018', 'lc2020', 'lc2023'],
+  years: [2018, 2020, 2023],
+  built: 7,
+  excluded: [0, 10],
+  table: '',
+  mapping: {},
+};
+const icons = { boundary: Layers, raster: Grid3x3, roads: Route, table: Table2 };
+const types = { boundary: '研究边界', raster: '土地覆被', roads: '道路线', table: '指标表' };
+const unitSize = (n: number) =>
+  n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+type HistoryRow = { id: string; binding: Binding; status: string; date: string };
+type Catalog = { assets: Asset[]; runs: HistoryRow[] };
+const fill = (b?: Partial<Binding>) => ({ ...defaults, ...b });
+async function api(url: string, init?: RequestInit) {
+  const response = await fetch('/api/research/' + url, { cache: 'no-store', ...init });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || '操作失败');
+  return result;
+}
+function describe(a: Asset) {
+  return [
+    types[a.kind],
+    a.count ? a.count.toLocaleString() + ' 条' : a.resolution ? a.resolution + ' m' : a.year,
+    a.crs,
+    unitSize(a.bytes),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+const find = (a: Asset, ...names: string[]) =>
+  a.fields.find((f) => names.some((n) => n.toLowerCase() === f.toLowerCase())) || '';
+const auto = (a: Asset): Partial<Binding> => {
+  if (a.kind === 'boundary')
+    return {
+      boundary: a.id,
+      code: find(a, 'code', 'id', '街镇代码', '编码', 'adcode'),
+      name: find(a, 'name', '名称', '街镇'),
+      county: find(a, 'county', '区县', '县区'),
+    };
+  if (a.kind === 'roads') return { roads: a.id, major: find(a, 'major', '国省道', 'is_major') };
+  if (a.kind === 'table')
+    return {
+      table: a.id,
+      mode: 'join',
+      mapping: {
+        key: find(a, 'code', 'id', '街镇代码', '编码', 'adcode'),
+        ...Object.fromEntries(metrics.map((k) => [k, find(a, k, fields[k][0], fields[k].join(' / '))])),
+      },
+    };
+  return {};
+};
+function Select({
+  label,
+  value,
+  options,
+  onChange,
+  optional,
+}: {
+  label: string;
+  value: string;
+  options: (string | Asset)[];
+  onChange: (s: string) => void;
+  optional?: boolean;
+}) {
+  return (
+    <label>
+      <span>{label}</span>
+      <select
+        aria-label={label}
+        value={value || ''}
+        required={!optional}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">{optional ? '不指定' : '请选择'}</option>
+        {options.map((v) =>
+          typeof v === 'string' ? (
+            <option key={v}>{v}</option>
+          ) : (
+            <option key={v.id} value={v.id}>
+              {v.name}
+              {v.builtin ? '' : ' · v' + v.version}
+            </option>
+          ),
+        )}
+      </select>
+    </label>
+  );
+}
+type Count = { count: number; examples: string[] };
+type Match = {
+  ok: boolean;
+  matched: number;
+  total: number;
+  records: number;
+  blank: number;
+  missing: Count;
+  extra: Count;
+  repeated: Count;
+};
+function MatchPreview({ query }: { query: string }) {
+  const [state, set] = useState<{ query: string; report?: Match; error?: string }>();
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api('assets/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: query,
+        signal: controller.signal,
+      })
+        .then((report) => set({ query, report }))
+        .catch((error) => {
+          if (!controller.signal.aborted) set({ query, error: error.message });
+        });
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+  if (!query) return <p>选择边界与匹配编码后可预览关联情况。</p>;
+  if (state?.query !== query) return <p>正在核对全部编码…</p>;
+  const r = state.report;
+  if (!r) return <p role="alert">{state.error}</p>;
+  return (
+    <div className="lib-match" data-ok={r.ok} aria-live="polite">
+      <div className="rs-row">
+        <strong>
+          唯一匹配 {r.matched} / {r.total} 个单元
+        </strong>
+        <b>{((100 * r.matched) / r.total).toFixed(1)}%</b>
+      </div>
+      <progress max={r.total} value={r.matched} />
+      {r.ok ? (
+        '编码一一对应，可挂接 ' + r.records + ' 行指标'
+      ) : (
+        <>
+          {(['missing', 'extra', 'repeated'] as const).map((k, i) =>
+            r[k].count ? (
+              <div key={k}>
+                {['边界未匹配', '指标表多余', '编码重复'][i]} {r[k].count} · {r[k].examples.join('、')}
+              </div>
+            ) : null,
+          )}
+          {r.blank > 0 && <div>空编码 {r.blank} 行</div>}
+        </>
+      )}
+    </div>
+  );
+}
+const urlFor = (id: string) => '?studio&run=' + encodeURIComponent(id);
+export function Library({ initial, close }: { initial?: Binding; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null),
+    input = useRef<HTMLInputElement>(null);
+  const [local, showLocal] = useState(!!initial?.refs?.some((x) => x.id.length === 36));
+  const [catalog, set] = useState<Catalog>({ assets: [], runs: [] }),
+    [query, search] = useState(''),
+    [history, view] = useState(false);
+  const [data, update] = useState(() => fill(initial)),
+    [exclude, setExclude] = useState(() => fill(initial).excluded.join(', '));
+  const [busy, wait] = useState('正在读取本机数据…'),
+    [notice, tell] = useState(''),
+    [error, fail] = useState(''),
+    [focus, select] = useState(''),
+    [drag, hover] = useState(false);
+  const { assets, runs } = catalog,
+    byId = (id: string) => assets.find((a) => a.id === id),
+    of = (kind: Kind) => assets.filter((a) => a.kind === kind);
+  const boundary = byId(data.boundary),
+    roads = byId(data.roads),
+    table = byId(data.table),
+    join = data.mode === 'join';
+  const bound = [data.boundary, ...(join ? [data.table] : [...data.rasters, data.roads])];
+  const patch = (diff: Partial<Binding>) => {
+    update((v) => ({ ...v, ...diff }));
+    fail('');
+  };
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    let closed = false;
+    api('assets')
+      .then((result) => {
+        if (!closed) set(result);
+      })
+      .catch((e) => {
+        if (!closed) fail(e.message);
+      })
+      .finally(() => {
+        if (!closed) wait('');
+      });
+    return () => {
+      closed = true;
+      dialog.close();
+    };
+  }, []);
+  async function upload(files: FileList | null) {
+    if (!files?.length || busy) return;
+    fail('');
+    tell('');
+    view(false);
+    search('');
+    let last: Asset | undefined,
+      added = 0;
+    const errors: string[] = [];
+    for (const file of Array.from(files)) {
+      wait('正在导入 ' + file.name);
+      try {
+        const body = new FormData();
+        body.append('file', file);
+        const a = await api('assets', { method: 'POST', body });
+        if (!a.duplicate) added++;
+        last = a;
+        set((s) => ({ ...s, assets: [a, ...s.assets.filter((t) => t.id !== a.id)] }));
+      } catch (e) {
+        errors.push(file.name + ' · ' + String(e instanceof Error ? e.message : e));
+      }
+    }
+    if (last) {
+      showLocal(true);
+      select(last.id);
+      tell(
+        '新增 ' + added + ' 份，复用 ' + (files.length - errors.length - added) + ' 份。选择数据绑定到右侧。',
+      );
+    }
+    fail(errors.join(' / '));
+    wait('');
+    if (input.current) input.current.value = '';
+  }
+  function bindAsset(a: Asset) {
+    patch({
+      ...auto(a),
+      ...(a.kind === 'boundary'
+        ? { title: a.builtin ? '潍坊市' : a.name.replace(/\.[^.]+$/, '').slice(0, 64) }
+        : {}),
+    });
+  }
+  async function run() {
+    wait('正在核对输入…');
+    fail('');
+    tell('');
+    try {
+      const excluded = exclude.trim() ? exclude.split(/[,，]/).map((s) => (s.trim() ? Number(s) : NaN)) : [];
+      if (!join && excluded.some((v) => !Number.isInteger(v))) throw Error('请用逗号分隔排除类别');
+      const result = await api('run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          binding: {
+            ...data,
+            excluded,
+            digests: Object.fromEntries(bound.map((id) => [id, byId(id)?.digest])),
+          },
+        }),
+      });
+      location.assign(urlFor(result.runId));
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '运行失败');
+      wait('');
+    }
+  }
+  const preview =
+    join && boundary && table && data.code && data.mapping.key
+      ? JSON.stringify({
+          boundary: boundary.id,
+          table: table.id,
+          code: data.code,
+          key: data.mapping.key,
+          digests: { [boundary.id]: boundary.digest, [table.id]: table.digest },
+        })
+      : '';
+  const chosen = byId(focus);
+  const builtin = !local;
+  const filtered = assets.filter(
+    (a) =>
+      !!a.builtin === builtin &&
+      [a.name, types[a.kind], ...a.fields].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const ready = bound.filter((id) => byId(id)).length;
+  return (
+    <dialog ref={ref} className="lib" onCancel={close} aria-label="数据集库">
+      <header>
+        <Database />
+        <strong>数据集库</strong>
+        <span>本机研究空间</span>
+        <button onClick={() => view(!history)}>
+          {history ? (
+            <>
+              <FilePlus2 /> 返回绑定
+            </>
+          ) : (
+            <>
+              <History /> 运行记录
+            </>
+          )}
+        </button>
+        <button onClick={close} title="关闭数据集库">
+          <X />
+        </button>
+      </header>
+      {history ? (
+        <div className="lib-history rs-scroll">
+          <h3>最近的分析</h3>
+          <a href="?studio">
+            打开内置潍坊案例 <ArrowRight />
+          </a>
+          {!runs.length && <p>尚未从数据集库发起运行</p>}
+          {runs.map((r) => (
+            <a key={r.id} href={urlFor(r.id)}>
+              <b>{r.binding.title}</b>
+              <span>
+                {r.binding.mode === 'join' ? '指标挂接' : '形态计算'} · {r.binding.years[0]} —{' '}
+                {r.binding.years[2]}
+              </span>
+              <small>
+                {new Date(r.date).toLocaleString()} ·{' '}
+                {r.status === 'succeeded' ? '已完成' : r.status === 'running' ? '运行中' : '失败'}
+              </small>
+              <ArrowRight />
+            </a>
+          ))}
+        </div>
+      ) : (
+        <div className="lib-grid">
+          <div className="lib-files">
+            <div
+              className="lib-drop"
+              data-drag={drag}
+              onDragOver={(e) => {
+                e.preventDefault();
+                hover(true);
+              }}
+              onDragLeave={() => hover(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                hover(false);
+                void upload(e.dataTransfer.files);
+              }}
+            >
+              <input
+                ref={input}
+                type="file"
+                accept=".geojson,.json,.tiff,.tif,.csv"
+                hidden
+                multiple
+                onChange={(e) => void upload(e.target.files)}
+              />
+              <button disabled={!!busy} onClick={() => input.current?.click()}>
+                <UploadCloud /> 导入文件或拖放至此
+              </button>
+              <small>GeoJSON · GeoTIFF · CSV</small>
+            </div>
+            <div className="lib-search">
+              <Search />
+              <input
+                placeholder="在当前分类查找名称、类型或字段"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              <small>{assets.length}</small>
+            </div>
+            <div className="rs-seg lib-switch">
+              <button className={!local ? 'on' : ''} onClick={() => showLocal(false)}>
+                内置数据 · {assets.filter((a) => a.builtin).length}
+              </button>
+              <button className={local ? 'on' : ''} onClick={() => showLocal(true)}>
+                我的数据 · {assets.filter((a) => !a.builtin).length}
+              </button>
+            </div>
+            <div className="rs-scroll lib-list" key={String(local)}>
+              <section>
+                {query && !filtered.length && <p>本分类暂无匹配结果</p>}
+                {!builtin && !assets.some((a) => !a.builtin) && <p>导入后可查看字段、版本和空间范围</p>}
+                {filtered.map((a) => {
+                  const Icon = icons[a.kind];
+                  return (
+                    <div key={a.id}>
+                      <button
+                        className={'lib-row ' + a.kind + (a.id === focus ? ' selected' : '')}
+                        onClick={() => select(a.id === focus ? '' : a.id)}
+                      >
+                        <Icon />
+                        <span>
+                          {a.name}
+                          <small>{describe(a)}</small>
+                        </span>
+                        {bound.includes(a.id) ? <Check /> : <small>v{a.version}</small>}
+                      </button>
+                      {chosen === a && (
+                        <div className="lib-info">
+                          <small>
+                            v{a.version} · SHA-256 {a.digest.slice(0, 12)}
+                          </small>
+                          {a.width && (
+                            <p>
+                              {a.width} × {a.height} 像元
+                            </p>
+                          )}
+                          {a.bounds && <p>范围 {a.bounds.map((v) => v.toFixed(4)).join(' / ')}</p>}
+                          {a.sample && (
+                            <div className="rs-scroll">
+                              <table>
+                                <thead>
+                                  <tr>
+                                    {Object.keys(a.sample[0]).map((k) => (
+                                      <th key={k}>{k}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {a.sample.map((row, i) => (
+                                    <tr key={i}>
+                                      {Object.entries(row).map(([k, v]) => (
+                                        <td key={k}>{v}</td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                          {a.kind === 'raster' ? (
+                            <div>
+                              {['基期', '中期', '末期'].map((s, i) => (
+                                <button
+                                  key={i}
+                                  onClick={() =>
+                                    patch({
+                                      mode: 'compute',
+                                      rasters: data.rasters.map((v, j) => (i === j ? a.id : v)),
+                                    })
+                                  }
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                bindAsset(a);
+                                if (a.kind === 'roads') patch({ mode: 'compute' });
+                              }}
+                            >
+                              绑定{types[a.kind]} <ArrowRight />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            </div>
+          </div>
+          <form
+            className="lib-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run();
+            }}
+          >
+            <div className="rs-scroll lib-scroll">
+              <div className="rs-row">
+                <h3>城市形态分析</h3>
+                <small>
+                  {ready} / {bound.length} 份数据已选
+                </small>
+              </div>
+              <div className="rs-seg">
+                <button
+                  type="button"
+                  className={!join ? 'on' : ''}
+                  onClick={() => patch({ mode: 'compute' })}
+                >
+                  源数据计算
+                </button>
+                <button type="button" className={join ? 'on' : ''} onClick={() => patch({ mode: 'join' })}>
+                  CSV 指标挂接
+                </button>
+              </div>
+              <label>
+                <span>研究区名称</span>
+                <input
+                  required
+                  maxLength={64}
+                  value={data.title}
+                  onChange={(e) => patch({ title: e.target.value })}
+                />
+              </label>
+              <h4>
+                <MapPinned /> 研究单元
+              </h4>
+              <Select
+                label="边界面"
+                options={of('boundary')}
+                value={data.boundary}
+                onChange={(id) => (id ? bindAsset(byId(id)!) : patch({ boundary: '' }))}
+              />
+              {boundary && !boundary.builtin && (
+                <div className="lib-columns">
+                  {(['code', 'name', 'county'] as const).map((k, i) => (
+                    <Select
+                      key={k}
+                      label={['唯一编码', '单元名称', '所属区县'][i]}
+                      value={data[k]}
+                      optional={i === 2}
+                      options={boundary.fields}
+                      onChange={(v) => patch({ [k]: v })}
+                    />
+                  ))}
+                </div>
+              )}
+              <h4>
+                <Grid3x3 /> {join ? '指标时期' : '土地覆被'} <small>年份从早到晚</small>
+              </h4>
+              {data.years.map((year, i) => (
+                <div className="lib-year" key={i}>
+                  <label>
+                    <span>{['基期', '中期', '末期'][i]}</span>
+                    <input
+                      type="number"
+                      min={1800}
+                      max={2200}
+                      required
+                      value={year || ''}
+                      onChange={(e) =>
+                        patch({ years: data.years.map((v, j) => (i === j ? Number(e.target.value) : v)) })
+                      }
+                    />
+                  </label>
+                  {!join && (
+                    <Select
+                      label={['基期栅格', '中期栅格', '末期栅格'][i]}
+                      options={of('raster')}
+                      value={data.rasters[i]}
+                      onChange={(v) => patch({ rasters: data.rasters.map((id, j) => (i === j ? v : id)) })}
+                    />
+                  )}
+                </div>
+              ))}
+              {join ? (
+                <>
+                  <h4>
+                    <Table2 /> 已有指标
+                  </h4>
+                  <Select
+                    label="指标表"
+                    value={data.table}
+                    options={of('table')}
+                    onChange={(id) => (id ? bindAsset(byId(id)!) : patch({ table: '' }))}
+                  />
+                  <p>
+                    按编码一一对应。六项指标单位与工作台一致，保留编码前导零。{' '}
+                    <a
+                      style={{ color: 'var(--accent)' }}
+                      download="形态指标模板.csv"
+                      href={
+                        'data:text/csv;charset=utf-8,' +
+                        encodeURIComponent(
+                          '\uFEFF街镇代码,' + metrics.map((m) => fields[m].join(' / ')).join(',') + '\r\n',
+                        )
+                      }
+                    >
+                      下载 CSV 表头
+                    </a>
+                  </p>
+                  {table &&
+                    ['key', ...metrics].map((k) => (
+                      <Select
+                        key={k}
+                        label={k === 'key' ? '匹配编码' : fields[k as keyof typeof fields].join(' / ')}
+                        value={data.mapping[k]}
+                        options={table.fields}
+                        onChange={(v) => patch({ mapping: { ...data.mapping, [k]: v } })}
+                      />
+                    ))}
+                </>
+              ) : (
+                <>
+                  <div className="lib-columns">
+                    <label>
+                      <span>建成类别</span>
+                      <input
+                        type="number"
+                        required
+                        value={data.built ?? ''}
+                        onChange={(e) => patch({ built: e.target.valueAsNumber })}
+                      />
+                    </label>
+                    <label>
+                      <span>排除类别</span>
+                      <input value={exclude} onChange={(e) => setExclude(e.target.value)} />
+                    </label>
+                  </div>
+                  <h4>
+                    <Route /> 道路网络
+                  </h4>
+                  <Select
+                    label="车行道路"
+                    options={of('roads')}
+                    value={data.roads}
+                    onChange={(id) => (id ? bindAsset(byId(id)!) : patch({ roads: '' }))}
+                  />
+                  {roads && !roads.builtin && (
+                    <Select
+                      label="国省道标识"
+                      value={data.major}
+                      options={roads.fields}
+                      onChange={(v) => patch({ major: v })}
+                    />
+                  )}
+                  <p>
+                    矢量使用 WGS84 经纬度。三期单波段栅格使用同一米制网格。国省道标识为 1 或 true，其他道路为
+                    0 或 false。
+                  </p>
+                </>
+              )}
+            </div>
+            <footer>
+              {join && <MatchPreview query={preview} />}
+              {(error || busy || (!join && notice)) && (
+                <p role={error ? 'alert' : 'status'}>{error || busy || notice}</p>
+              )}
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => {
+                  update(defaults);
+                  showLocal(false);
+                  search('');
+                  select('');
+                  setExclude('0, 10');
+                  fail('');
+                  tell('');
+                }}
+              >
+                恢复内置
+              </button>
+              <button className="rs-primary" type="submit" disabled={!!busy || ready !== bound.length}>
+                {busy ? <LoaderCircle /> : <Play />}
+                {join ? '核对并挂接指标' : '确认并计算'}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
+    </dialog>
+  );
+}

@@ -16,8 +16,11 @@ export type Unit = Record<Metric, number> & {
   county: string;
   area: number;
   anchor: [number, number];
+  series?: number[];
 };
 export type Pack = {
+  bounds?: number[];
+  roads?: string;
   rows: Unit[];
   features: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon, { code: string }>[];
   version: string;
@@ -26,6 +29,7 @@ export type Plan = { k: 3 | 4; stat: 'mean' | 'median'; row: Axis; col: Axis; me
 export const initial: Plan = { k: 3, stat: 'mean', row: 'base', col: 'edge', metric: 'shareChange' };
 export type View = {
   height: Axis;
+  period?: number;
   color: Metric;
   lift: number;
   palette: 'sea' | 'ember';
@@ -33,6 +37,7 @@ export type View = {
   labels: boolean;
   baseMap: boolean;
   units: boolean;
+  network?: boolean;
 };
 export const defaultView: View = {
   height: 'base',
@@ -98,7 +103,7 @@ export function pivot(rows: Unit[], p: Plan) {
 }
 export type Pivot = ReturnType<typeof pivot>;
 export const schemes = {
-  sea: ['#ef8842', '#e5edf5', '#a7dfff', '#4aacee', '#167bda', '#2149ac'],
+  sea: ['#ff9a47', '#c6dbe6', '#8aeeea', '#28c4cf', '#098bc6', '#19499f'],
   ember: ['#557dc8', '#ede9e1', '#ffdb9c', '#faaa56', '#ed6a38', '#b6362c'],
 };
 export function scale(rows: Unit[], v: View) {
@@ -107,7 +112,9 @@ export function scale(rows: Unit[], v: View) {
   const vals = rows.map((u) => u[v.color]).sort((a, b) => a - b);
   const cuts = change
     ? [0, 1, 2, 4]
-    : [0.2, 0.4, 0.6, 0.8].map((q) => vals[Math.floor(q * (vals.length - 1))]);
+    : v.period !== undefined
+      ? [10, 25, 50, 75]
+      : [0.2, 0.4, 0.6, 0.8].map((q) => vals[Math.floor(q * (vals.length - 1))]);
   const bin = (x: number) =>
     change
       ? x < 0

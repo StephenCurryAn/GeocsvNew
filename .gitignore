@@ -102,3 +102,4 @@ __pycache__/
 # Independent module workspaces; never include nested checkouts in commits.
 /.worktrees/
 /client/public/research/
+/.research-assets/

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as GLMap, Marker, type StyleSpecification } from 'maplibre-gl';
+import { Map as GLMap, Marker, ScaleControl, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import { AmbientLight, DirectionalLight, LightingEffect, type Color } from '@deck.gl/core';
@@ -41,14 +41,14 @@ const labels: [string, number, number, string][] = [
 ];
 type Paint = [string, string, string];
 const shades: Record<string, Paint> = {
-  sea: ['background-color', '#cce3f5', '#081625'],
-  land: ['fill-color', '#f4f6f9', '#132133'],
+  sea: ['background-color', '#c5e4ef', '#03111f'],
+  land: ['fill-color', '#f4f7fa', '#092134'],
   water: ['fill-color', '#c4dff2', '#14405c'],
-  river: ['line-color', '#93c6e7', '#22587b'],
+  river: ['line-color', '#93c6e7', '#166588'],
   county: ['line-color', '#c0cbd6', '#33465e'],
   city: ['line-color', '#93a9bd', '#435f77'],
-  road: ['line-color', '#d4dce4', '#253850'],
-  route: ['line-color', '#c4ccd6', '#384c62'],
+  road: ['line-color', '#d4dce4', '#14394d'],
+  route: ['line-color', '#c4ccd6', '#22526a'],
   wf: ['line-color', '#527d9c', '#91b6df'],
 };
 function basemap(dark: boolean): StyleSpecification {
@@ -91,7 +91,22 @@ function basemap(dark: boolean): StyleSpecification {
     layers,
   };
 }
-function camera(map: GLMap, solid: boolean) {
+function camera(map: GLMap, solid: boolean, bounds?: number[]) {
+  if (bounds) {
+    const [x, y, X, Y] = bounds;
+    const fit = map.cameraForBounds(
+      [
+        [x, y],
+        [X, Y],
+      ],
+      {
+        padding: Math.min(76, map.getContainer().clientWidth * 0.12, map.getContainer().clientHeight * 0.16),
+        maxZoom: 18,
+      },
+    );
+    if (fit?.center && fit.zoom !== undefined)
+      return { center: fit.center, zoom: fit.zoom, pitch: solid ? 40 : 0, bearing: solid ? -10 : 0 };
+  }
   const { clientWidth: w, clientHeight: h } = map.getContainer();
   return {
     center: [119.13, solid ? 36.3 : 36.51] as [number, number],
@@ -109,12 +124,31 @@ function rgb(hex: string, alpha: number): Color {
   return [n >> 16, (n >> 8) & 255, n & 255, alpha];
 }
 function createLayers(p: MapProps) {
-  if (!p.view.units) return [];
+  const network =
+    p.pack.roads && p.view.network
+      ? [
+          new GeoJsonLayer({
+            id: 'source-roads',
+            data: '/api/research/assets/' + p.pack.roads + '/roads',
+            pickable: false,
+            getLineColor: p.dark ? [255, 203, 92, 236] : [196, 69, 22, 235],
+            lineWidthUnits: 'pixels',
+            getLineWidth: 2,
+            parameters: { depthCompare: 'always', depthWriteEnabled: false },
+          }),
+        ]
+      : [];
+  if (!p.view.units) return network;
   const { view: v, focus, selected, pack, dark } = p;
   const units = new Map(pack.rows.map((u) => [u.code, u]));
   const surface = scale(pack.rows, v);
-  const max = Math.max(0.0001, ...pack.rows.map((u) => u[v.height]));
-  const height = (f: Shape) => (v.solid ? (units.get(f.properties.code)![v.height] / max) * v.lift * 215 : 0);
+  const max = v.period !== undefined ? 100 : Math.max(0.0001, ...pack.rows.map((u) => u[v.height]));
+  const bounds = pack.bounds;
+  const lift = bounds
+    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 104))
+    : 215;
+  const height = (f: Shape) =>
+    v.solid ? (units.get(f.properties.code)![v.height] / max) * v.lift * lift : 0;
   const getFillColor = (f: Shape): Color => {
     const unit = units.get(f.properties.code)!;
     return selected.size && !selected.has(unit.code)
@@ -135,13 +169,13 @@ function createLayers(p: MapProps) {
     material: { ambient: 0.78, diffuse: 0.68, shininess: 12, specularColor: [12, 18, 24] },
     transitions: { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
-      getElevation: [v.height, v.lift, v.solid, pack.rows],
+      getElevation: [v.period, v.height, v.lift, v.solid, pack.rows],
       getFillColor: [v.color, v.palette, dark, selected, pack.rows],
     },
   });
   const lines = pack.features.flatMap((f) => {
     const rings = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
-    return rings.map((ring) => ({ ring, z: height(f) + 60, code: f.properties.code }));
+    return rings.map((ring) => ({ ring, z: height(f) + lift * 0.25, code: f.properties.code }));
   });
   const outline = (id: string, emphasis: boolean, width: number, color: Color) =>
     new PathLayer<(typeof lines)[number]>({
@@ -158,6 +192,7 @@ function createLayers(p: MapProps) {
     geo,
     outline('edges', false, 0.9, dark ? [175, 224, 255, 186] : [255, 255, 255, 227]),
     outline('halo', true, 4.5, [28, 55, 98, 145]),
+    ...network,
     outline('focus', true, 2.3, [255, 217, 101, 255]),
   ];
 }
@@ -208,8 +243,8 @@ export function StudioMap(props: MapProps) {
         attributionControl: false,
         center: [119.1, 36.51],
         zoom: 7,
-        minZoom: 6.2,
-        maxZoom: 13,
+        minZoom: p.pack.bounds ? 1 : 6.2,
+        maxZoom: 20,
         maxPitch: 65,
         canvasContextAttributes: { antialias: true },
         renderWorldCopies: false,
@@ -227,9 +262,10 @@ export function StudioMap(props: MapProps) {
             zoom: other.getZoom(),
             pitch: other.getPitch(),
           }
-        : camera(map, p.view.solid),
+        : camera(map, p.view.solid, p.pack.bounds),
     );
     p.maps.add(map);
+    map.addControl(new ScaleControl({ maxWidth: 93, unit: 'metric' }), 'bottom-right');
     const lighting = new LightingEffect({
       ambient: new AmbientLight({ intensity: 0.43 }),
       primary: new DirectionalLight({ intensity: 1.02, direction: [-1, -2, -3] }),
@@ -241,7 +277,10 @@ export function StudioMap(props: MapProps) {
       effects: [lighting],
       onError: (e) => setError(e.message),
     });
-    const markers = labels.map(([name, lon, lat, cls]) => {
+    const localLabels: [string, number, number, string][] = p.pack.bounds
+      ? p.pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
+      : [];
+    const markers = [...localLabels, ...labels].map(([name, lon, lat, cls]) => {
       const element = document.createElement('div');
       element.textContent = name;
       element.className = 'geo-label ' + cls;
@@ -275,6 +314,7 @@ export function StudioMap(props: MapProps) {
       map.addControl(overlay);
       active.current = { map, overlay };
       const latest = state.current;
+      if (latest.view.solid !== p.view.solid) map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
         map.setPaintProperty(key, field, latest.dark ? dark : light);
         if (key !== 'land' && key !== 'sea')
@@ -306,7 +346,7 @@ export function StudioMap(props: MapProps) {
     });
     const resize = new ResizeObserver(() => {
       map.resize();
-      map.jumpTo(camera(map, state.current.view.solid));
+      map.jumpTo(camera(map, state.current.view.solid, state.current.pack.bounds));
     });
     resize.observe(el);
     return () => {
@@ -320,7 +360,7 @@ export function StudioMap(props: MapProps) {
   }, []);
   function reset() {
     const c = active.current;
-    if (c) c.map.easeTo({ ...camera(c.map, props.view.solid), duration: 360 });
+    if (c) c.map.easeTo({ ...camera(c.map, props.view.solid, props.pack.bounds), duration: 360 });
   }
   return (
     <div className={'rs-map' + (props.view.labels ? '' : ' no-labels')}>

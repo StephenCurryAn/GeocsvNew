@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const target = process.env.RESEARCH_URL || 'http://127.0.0.1:5173/?studio';
 const expected = require('../public/research/units.json');
-const screenshots = path.resolve(__dirname, '../../docs/sessions/10-research-studio');
+const screenshots = path.resolve(__dirname, '../../docs/sessions/11-dataset-library');
 
 async function main() {
   const browser = await chromium.launch({

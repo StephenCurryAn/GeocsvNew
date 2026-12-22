@@ -96,7 +96,8 @@ def main():
                            built=[v / 10000 for v in built], base=None, edge=None,
                            shareChange=None, change=None)
                 if coverage >= .95 and valid:
-                    row.update(base=round(built[0] * 100 / valid, 5),
+                    row.update(series=[round(v * 100 / valid, 5) for v in built],
+                               base=round(built[0] * 100 / valid, 5),
                                edge=round(edges * 10 / (valid / 100), 5),
                                shareChange=round((built[2] - built[0]) * 100 / valid, 5),
                                change=(built[2] - built[0]) / 10000)
@@ -110,4 +111,19 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        if len(sys.argv) == 3 and sys.argv[1] == "--inspect":
+            from research_bound import inspect
+            print(json.dumps(inspect(sys.argv[2]), ensure_ascii=False))
+        elif sys.argv[1:] == ["--bound"]:
+            from research_bound import run
+            progress(2)
+            rows = run(json.load(sys.stdin))
+            print(json.dumps({"rows": rows}, ensure_ascii=False), flush=True)
+        elif not sys.argv[1:]:
+            main()
+        else:
+            raise ValueError("参数无效")
+    except Exception as exc:
+        print("形态计算失败：" + str(exc), file=sys.stderr)
+        sys.exit(1)
