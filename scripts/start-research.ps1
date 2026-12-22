@@ -8,6 +8,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $env:LANDSCOPE_ROOT = (Resolve-Path $LandScope).Path
 if (!$env:MORPH_PYTHON) { $env:MORPH_PYTHON = "$env:LANDSCOPE_ROOT\.analysis\Scripts\python.exe" }
+if (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$root\.env")) {
+    $Config = "$root\.env"
+}
 if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
 $env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
 $env:PORT = '3000'

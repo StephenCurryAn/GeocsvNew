@@ -1,26 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  CheckCircle2,
-  Download,
-  FolderOpen,
-  GitBranch,
-  Grid2X2,
-  History,
-  LayoutTemplate,
-  LoaderCircle,
-  Moon,
-  Network,
-  Play,
-  Save,
-  Split,
-  Sparkles,
-  Sun,
-  Upload,
-  X,
-} from 'lucide-react';
+import type { ReactNode } from 'react';
+import type { Map as GLMap } from 'maplibre-gl';
+import { StudioMap } from '../StudioMap';
+import { fieldInfo, defaultPlan, type Unit } from '../pivot';
+import { getCell, tag } from './model';
+import { Bottom } from './Bottom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Download, Grid2X2, Upload, X } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { fields, initial, signed, type Pack, type Plan, type View } from '../pivot';
 import { Library, type Binding } from '../Library';
@@ -48,9 +33,18 @@ import {
   type Template,
 } from './model';
 import './editor.css';
+import './workspace.css';
 
 const empty: Document = { graph: null, outputs: {}, revision: 0, history: [] };
 type Props = {
+  layers: ReactNode;
+  maps: Set<GLMap>;
+  right: boolean;
+  templatesKey: number;
+  evidenceKey: number;
+  onSave: (p: Plan, units: Unit[], code: string, branch: string, artifact: string) => void;
+  drawView: (v: Partial<View>) => void;
+  onTrack: (c: string) => void;
   draft: string;
   fromStudio: boolean;
   preferred?: string;
@@ -61,8 +55,8 @@ type Props = {
   code: string;
   view: View;
   binding?: Binding;
-  close: () => void;
-  apply: (plan: Plan, codes: string[], focus: string, id: string) => void;
+  preferredArtifact?: string;
+  suspended: boolean;
 };
 const prebuilt = [
   { name: '分组敏感性', description: '对比三分位与四分位，检查小样本格。', graph: preset() },
@@ -81,6 +75,8 @@ export default function Workflow({
   draft,
   fromStudio,
   preferred,
+  preferredArtifact,
+  suspended,
   pack,
   runId,
   title,
@@ -88,12 +84,18 @@ export default function Workflow({
   code,
   view,
   binding,
-  close,
-  apply,
+  layers,
+  maps,
+  right,
+  templatesKey,
+  evidenceKey,
+  onSave,
+  drawView,
+  onTrack: track,
 }: Props) {
-  const { dark, changeMode } = useWorkbenchAppearance();
+  const { dark } = useWorkbenchAppearance();
   const [doc, save] = useState(empty),
-    [g, draw] = useState(() => preset(plan)),
+    [g, draw] = useState(() => preset(binding?.generic ? (defaultPlan(binding.fields ?? []) ?? plan) : plan)),
     [selected, select] = useState('pivot0');
   const [undo, push] = useState<Graph[]>([]),
     [redo, queue] = useState<Graph[]>([]),
@@ -102,8 +104,11 @@ export default function Workflow({
   const [pair, setPair] = useState<string[]>(),
     [input, compose] = useState(draft);
   const [turns, setTurns] = useState<Turn[]>([]),
-    [semantic, model] = useState(false);
-  const [tab, setTab] = useState<'flow' | 'compare' | 'history' | 'copilot'>(startAI ? 'copilot' : 'flow'),
+    [semantic, model] = useState(false),
+    [provider, setProvider] = useState<string>();
+  const [tab, setTab] = useState<'flow' | 'compare' | 'history' | 'map'>(
+      startAI || !new URLSearchParams(location.search).has('flow') ? 'map' : 'flow',
+    ),
     [templates, show] = useState(false),
     [catalog, library] = useState(false),
     [list, setList] = useState<Template[]>([]),
@@ -115,13 +120,14 @@ export default function Workflow({
     [error, fail] = useState(''),
     [note, tell] = useState(''),
     [ready, setReady] = useState(false);
-  const [focusCode, track] = useState(code),
+  const focusCode = code,
     [action, confirm] = useState<{ text: string; yes: () => void }>();
   function go(next: typeof tab) {
     setTab(next);
     const url = new URL(location.href);
-    if (next === 'copilot') url.searchParams.set('copilot', '');
-    else url.searchParams.delete('copilot');
+    if (next === 'flow') url.searchParams.set('flow', '');
+    else url.searchParams.delete('flow');
+    url.searchParams.delete('copilot');
     history.replaceState(history.state, '', url);
   }
   const upload = useRef<HTMLInputElement>(null);
@@ -132,6 +138,21 @@ export default function Workflow({
     locked = !!busy || !ready;
   const changed = doc.graph ? !sameGraph(doc.graph, g) : undo.length > 0;
   const failed = (e: unknown) => fail(e instanceof Error ? e.message : '工作流服务不可用');
+  const compatible = useCallback(
+    (graph: Graph) => {
+      return graph.nodes.every((n) =>
+        (n.kind === 'filter'
+          ? [n.params.field]
+          : n.kind === 'pivot'
+            ? [n.params.row, n.params.col, n.params.metric]
+            : []
+        ).every(
+          (k) => binding?.fields?.some((f) => f.key === k) || (!binding?.generic && Object.hasOwn(fields, k)),
+        ),
+      );
+    },
+    [binding],
+  );
   const [presetId] = useState(() => new URLSearchParams(location.search).get('template'));
   useEffect(() => {
     let dead = false;
@@ -141,15 +162,16 @@ export default function Workflow({
           request<Document>(runId),
           request<{ templates: Template[] }>('templates'),
           request<{ flows: Run[] }>(''),
-          request<{ turns: Turn[]; semantic: boolean }>(runId + '/dialogue'),
+          request<{ turns: Turn[]; semantic: boolean; provider?: string }>(runId + '/dialogue'),
         ]);
         if (dead) return;
         save(d);
         setTurns(chat.turns);
         model(chat.semantic);
+        setProvider(chat.provider);
         setList(t.templates);
         setRuns(r.flows);
-        const saved = t.templates.find((item) => item.id === presetId);
+        const saved = t.templates.find((item) => item.id === presetId && compatible(item.graph));
         const graph = saved?.graph ?? d.graph;
         if (presetId) {
           const url = new URL(location.href);
@@ -167,6 +189,13 @@ export default function Workflow({
               available.find((s) => s.id === preferred) ??
               available.find((s) => Object.entries(plan).every(([k, v]) => s.params[k as keyof Plan] === v));
             select(goal?.id ?? first(graph));
+            if (preferredArtifact && (!goal || d.outputs[goal.id]?.id !== preferredArtifact)) {
+              const archived = await request<Past>(runId + '/artifacts/' + preferredArtifact);
+              if (dead) return;
+              inspect(archived);
+              setTab('history');
+              tell('该分支已更新，显示保存时的节点结果');
+            }
           } else if (startAI && recent && d.outputs[recent.b.node]?.id === recent.b.artifact && !saved) {
             select(recent.b.node);
             track(recent.focus);
@@ -176,7 +205,7 @@ export default function Workflow({
           refit((f) => f + 1);
         }
         if (saved) tell('模板已绑定当前数据，运行或保存后写入本次流程');
-        if (!d.graph && !saved) tell('已按工作台参数建立两条分支，点击「运行流程」开始计算');
+
         setReady(true);
       } catch (e) {
         if (!dead) failed(e);
@@ -188,7 +217,7 @@ export default function Workflow({
     return () => {
       dead = true;
     };
-  }, [runId, presetId, startAI, fromStudio, preferred, plan]);
+  }, [runId, presetId, startAI, fromStudio, preferred, plan, preferredArtifact, compatible, track]);
   useEffect(() => {
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -198,6 +227,12 @@ export default function Workflow({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [changed]);
+  useEffect(() => {
+    if (note) {
+      const timer = setTimeout(() => tell(''), 3500);
+      return () => clearTimeout(timer);
+    }
+  }, [note]);
   function change(next: Graph, fitView = false, chosen = n.id) {
     if (locked || sameGraph(g, next)) return;
     if (next.nodes.length > 64) {
@@ -258,6 +293,13 @@ export default function Workflow({
     return () => window.removeEventListener('keydown', onKey);
   });
   function create([next, key]: [Graph, string]) {
+    const step = next.nodes.find((s) => s.id === key);
+    if (binding?.generic && step) {
+      const p = defaultPlan(binding.fields ?? []);
+      if (!p) return fail('透视需要两列且至少一列为数值');
+      if (step.kind === 'filter' && step.params.field === 'road') step.params.field = p.metric;
+      if (step.kind === 'pivot' && step.params.row === 'base') step.params = p;
+    }
     change(next, true, key);
   }
   function duplicate() {
@@ -275,6 +317,7 @@ export default function Workflow({
     change({ nodes: g.nodes.map((s) => (s.id === step.id ? step : s)) });
   }
   function loadGraph(graph: Graph) {
+    if (!compatible(graph)) return fail('当前数据缺少模板字段，请重新绑定数据');
     change(graph, true, first(graph));
     show(false);
     go('flow');
@@ -345,8 +388,10 @@ export default function Workflow({
   }
   function useBranch(p: Branch) {
     const codes = out[p.id]?.cells?.flatMap((c) => c.codes) ?? [];
-    if (codes.length)
-      leave(() => apply(p.params, codes, codes.includes(focus.code) ? focus.code : codes[0], p.id));
+    if (codes.length) {
+      select(p.id);
+      go('map');
+    }
   }
   async function openArtifact(key: string) {
     wait('读取历史结果');
@@ -360,66 +405,109 @@ export default function Workflow({
     }
   }
   const historyStep = past && g.nodes.find((s) => s.id === past.node.id && s.kind === past.node.kind);
+
+  const schema = binding?.fields ?? [];
+  const choices = branches(g);
+  const active =
+    choices.find((b) => b.id === (n.kind === 'diagnosis' ? n.parent : n.id)) ??
+    choices.find((b) => b.parent === n.id) ??
+    choices[0];
+  const result = active && out[active.id];
+  const ids = active && out[active.parent!]?.codes;
+  const filtered = active && g.nodes.find((x) => x.id === active.parent)?.kind === 'filter';
+  const subset = ids ? new Set(ids) : null;
+  const rows = subset ? pack.rows.filter((u) => subset.has(u.code)) : filtered ? [] : pack.rows;
+  const group = new Set(getCell(result, focus.code)?.codes);
+  const [brushed, brush] = useState<string[]>([]);
+  const locate = (key: string) => {
+    brush([]);
+    track(key);
+    go('map');
+    const target = pack.rows.find((u) => u.code === key);
+    if (target)
+      window.setTimeout(
+        () =>
+          maps.forEach((m) =>
+            m.easeTo({ center: target.anchor, zoom: 9.15, pitch: view.solid ? 24 : 0, duration: 750 }),
+          ),
+        390,
+      );
+  };
+  useEffect(() => {
+    if (templatesKey) show(true);
+  }, [templatesKey]);
+  function pick(key: string) {
+    brush([]);
+    track(key);
+  }
+  if (suspended) return null;
   return (
-    <div className={'research wf ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
-      <header className="wf-top">
-        <button className="wf-back" onClick={() => leave(close)} disabled={!!busy} title="返回场景工作台">
-          <ArrowLeft />
-        </button>
-        <strong>
-          <Network />
-          分析工作流
-        </strong>
-        <span className="wf-project">
-          {title}
-          <small> {pack.rows.length} 个单元</small>
-        </span>
-        <nav>
-          {(['flow', 'copilot', 'compare', 'history'] as const).map((id, i) => {
-            const Icon = [GitBranch, Sparkles, Split, History][i];
-            return (
-              <button
-                key={id}
-                disabled={!!busy}
-                className={tab === id ? 'active' : ''}
-                onClick={() => go(id)}
-              >
-                <Icon />
-                {['流程画布', 'AI 研究', '分支对比', '运行记录'][i]}
+    <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
+      {tab === 'map' ? (
+        layers
+      ) : tab === 'flow' ? (
+        <Inspector
+          schema={schema}
+          g={g}
+          n={n}
+          rows={pack.rows}
+          out={out}
+          runId={runId}
+          focus={focus}
+          pick={track}
+          choose={select}
+          edit={replace}
+          locked={locked}
+          run={execute}
+          add={() => create(add(g, n, n.kind === 'pivot' ? 'diagnosis' : 'pivot'))}
+          apply={useBranch}
+          data={() => leave(() => library(true))}
+          drop={() =>
+            confirm({
+              text:
+                n.kind === 'filter'
+                  ? '移除筛选后，下游将重新连接其上游。'
+                  : '确认移除此节点和依赖它的下游节点？',
+              yes: () => change(remove(g, n), true, n.parent),
+            })
+          }
+        />
+      ) : null}
+      <main className="desk-main">
+        <div className="desk-tools">
+          <nav>
+            {(['map', 'flow', 'compare'] as const).map((id, i) => (
+              <button key={id} aria-pressed={tab === id} onClick={() => go(id)}>
+                {['地图', '流程', '双屏对比'][i]}
               </button>
-            );
-          })}
-        </nav>
-        <div className="wf-actions">
-          <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
-            {dark ? <Sun /> : <Moon />}
+            ))}
+          </nav>
+          <div className="desk-gap" />
+          {tab === 'flow' && <button onClick={() => show(true)}>模板</button>}
+          <button aria-pressed={tab === 'history'} onClick={() => go(tab === 'history' ? 'map' : 'history')}>
+            运行记录
           </button>
-          <button onClick={() => show(true)} disabled={locked}>
-            <LayoutTemplate />
-            模板
-          </button>
-          <button
-            title="保存流程 · Ctrl + S"
-            onClick={() => execute('save')}
-            disabled={locked || (!changed && !!doc.graph)}
-          >
-            <Save />
-            保存
-          </button>
-          <button
-            className="wf-primary"
-            onClick={() => execute('all')}
-            disabled={locked}
-            title="只执行待更新的节点 · Ctrl + Enter"
-          >
-            <Play />
-            运行流程
-          </button>
+          {changed && (
+            <button disabled={locked} onClick={() => execute('save')}>
+              保存草稿
+            </button>
+          )}
+          {(!result || changed || tab === 'flow' || count !== g.nodes.length) && (
+            <button className="desk-primary" disabled={locked} onClick={() => execute('all')}>
+              运行流程
+            </button>
+          )}
+          {result && tab !== 'history' && (
+            <button
+              disabled={locked || changed || !rows.length}
+              onClick={() => onSave(active.params, rows, focus.code, active.id, result.id)}
+            >
+              保存发现
+            </button>
+          )}
         </div>
-      </header>
-      <div className="wf-content">
-        {tab === 'flow' && (
-          <>
+        <div className="wf-content">
+          {tab === 'flow' && (
             <Canvas
               g={g}
               outputs={out}
@@ -443,225 +531,242 @@ export default function Workflow({
               fork={duplicate}
               newPivot={addPivot}
               insert={() => create(add(g, n, 'filter'))}
-              compare={() => go('compare')}
+              schema={schema}
               fit={fit}
             />
-            <Inspector
+          )}
+          {tab === 'compare' && (
+            <BranchCompare
+              schema={schema}
+              pairIds={pair?.every((id) => branches(g).some((b) => b.id === id)) ? pair : undefined}
               g={g}
-              n={n}
-              rows={pack.rows}
-              out={out}
-              runId={runId}
+              outputs={out}
+              pack={pack}
+              view={view}
+              dark={dark}
               focus={focus}
-              pick={track}
-              choose={select}
-              edit={replace}
-              locked={locked}
-              run={execute}
-              add={() => create(add(g, n, n.kind === 'pivot' ? 'diagnosis' : 'pivot'))}
+              setFocus={pick}
               apply={useBranch}
-              data={() => leave(() => library(true))}
-              drop={() =>
-                confirm({
-                  text:
-                    n.kind === 'filter'
-                      ? '移除筛选后，下游将重新连接其上游。'
-                      : '确认移除此节点和依赖它的下游节点？',
-                  yes: () => change(remove(g, n), true, n.parent),
-                })
-              }
+              back={() => go('flow')}
             />
-          </>
-        )}
-        {tab === 'copilot' && (
-          <Copilot
-            g={g}
-            runId={runId}
-            revision={doc.revision}
-            pack={pack}
-            view={view}
-            dark={dark}
-            focus={focus}
-            setFocus={track}
-            outputs={out}
-            selected={n}
-            select={select}
-            turns={turns}
-            semantic={semantic}
-            input={input}
-            compose={compose}
-            locked={locked}
-            wait={wait}
-            ready={!changed && !!doc.graph && count === g.nodes.length}
-            prepare={() => execute('all')}
-            receive={(d, t) => {
-              if (d.executed?.length) {
-                push((prev) => [...prev.slice(-39), g]);
-                queue([]);
-                draw(d.graph!);
-                save(d);
-                refit((f) => f + 1);
-              }
-              setTurns((current) => [t, ...current].slice(0, 60));
-              select(t.b.node);
-              track(t.focus);
-              fail('');
-              if (t.a.node !== t.b.node) setPair([t.a.node, t.b.node]);
-              tell(
-                t.executed.length
-                  ? '已执行 ' + t.executed.length + ' 步 · 已保留原分支'
-                  : '已读取现有结果 · 未重复计算',
-              );
-            }}
-            apply={useBranch}
-            canvas={() => go('flow')}
-            compare={(a, b) => {
-              setPair([a, b]);
-              go('compare');
-            }}
-            inspect={(id) => {
-              go('history');
-              void openArtifact(id);
-            }}
-          />
-        )}
-        {tab === 'compare' && (
-          <BranchCompare
-            pairIds={pair?.every((id) => branches(g).some((b) => b.id === id)) ? pair : undefined}
-            g={g}
-            outputs={out}
-            pack={pack}
-            view={view}
-            dark={dark}
-            focus={focus}
-            setFocus={track}
-            apply={useBranch}
-            back={() => go('flow')}
-          />
-        )}
-        {tab === 'history' && (
-          <div className="wf-history">
-            <aside className="rs-scroll">
-              <h3>
-                <FolderOpen />
-                已保存的流程
-              </h3>
-              <p>每个数据版本独立保存一张画布</p>
-              {[
-                ...(doc.graph
-                  ? [{ id: runId, title, count: g.nodes.length, revision: doc.revision, date: '' }]
-                  : []),
-                ...runs.filter((r) => r.id !== runId),
-              ].map((r) => (
-                <button
-                  key={r.id}
-                  className={r.id === runId ? 'active' : ''}
-                  onClick={() => leave(() => location.assign('?studio&flow&run=' + r.id))}
-                >
-                  <strong>
-                    {r.title} · v{r.revision}
-                  </strong>
-                  <small>
-                    {r.count} 步 · {r.id.slice(0, 8)}
-                  </small>
-                </button>
-              ))}
-            </aside>
-            <section className="rs-scroll">
-              <h2>节点运行记录</h2>
-              <p>按时间倒序 · 最近 500 条</p>
-              {!doc.history.length && <p>运行流程后，在这里查看每次执行的参数和结果。</p>}
-              {doc.history.map((h) => (
-                <button
-                  key={h.id}
-                  disabled={!!busy}
-                  className={past?.output.id === h.artifact ? 'active' : ''}
-                  onClick={() => openArtifact(h.artifact)}
-                >
-                  <CheckCircle2 />
-                  <span>
-                    {names[h.kind]} <small>{h.node}</small>
-                  </span>
-                  <b>{h.count} 个单元</b>
-                  <small>{new Date(h.createdAt).toLocaleString()}</small>
-                  <ArrowUpRight />
-                </button>
-              ))}
-            </section>
-            <aside className="rs-scroll">
-              {!past ? (
-                <p>选择记录查看当时的结果</p>
-              ) : (
-                <>
-                  <h3>{names[past.node.kind]}</h3>
-                  <p>{params(past.node)}</p>
-                  <small>结果 #{past.output.id.slice(0, 8)}</small>
-                  {past.output.upstream && (
-                    <button onClick={() => openArtifact(past.output.upstream!)}>
-                      追溯上游 #{past.output.upstream.slice(0, 8)} <ArrowUpRight />
-                    </button>
-                  )}
-                  <p>样本数 {past.output.count}</p>
-                  {past.node.kind === 'pivot' && (
-                    <p>
-                      {fields[past.node.params.row][0]} × {fields[past.node.params.col][0]} ·{' '}
-                      {fields[past.node.params.metric].join(' / ')}
-                    </p>
-                  )}
-                  {past.output.cells?.map((c) => (
-                    <div key={c.id} className="wf-stat">
-                      <span>
-                        格 {c.id} · n={c.codes.length}
-                      </span>
-                      <b>{past.node.kind === 'pivot' && signed(c.value, past.node.params.metric)}</b>
-                    </div>
-                  ))}
-                  {past.output.flags && <p>预警格 {past.output.flags.join('、') || '无'}</p>}
-                  {historyStep && historyStep.kind !== 'source' && (
+          )}
+          {tab === 'map' && (
+            <div className="rs-canvas">
+              <StudioMap
+                schema={schema}
+                pack={pack}
+                dark={dark}
+                maps={maps}
+                view={view}
+                focus={focus}
+                selected={new Set(brushed.length ? brushed : result?.cells?.flatMap((c) => c.codes))}
+                group={group.size ? group : undefined}
+                onPick={(u) => pick(u.code)}
+                onBrush={(v) => {
+                  brush(v);
+                  if (v.length) track(v[0]);
+                }}
+              />
+              <div className="rs-mapbar">
+                <div className="rs-seg">
+                  {[false, true].map((s) => (
                     <button
-                      className="wf-wide"
-                      onClick={() => {
-                        replace({ ...historyStep, params: past.node.params } as Step);
-                        select(historyStep.id);
-                        go('flow');
-                      }}
+                      key={+s}
+                      className={s === view.solid ? 'on' : ''}
+                      onClick={() => drawView({ solid: s })}
                     >
-                      恢复该步参数 <ArrowRight />
+                      {s ? '3D' : '2D'}
                     </button>
-                  )}
-                  <button onClick={() => download('节点结果', past)}>
-                    <Download />
-                    下载节点结果
+                  ))}
+                </div>
+                {brushed.length > 0 && <button onClick={() => brush([])}>框选 {brushed.length} ×</button>}
+              </div>
+              <div className="rs-credit">© OpenStreetMap · DataV.GeoAtlas</div>
+            </div>
+          )}
+          {tab === 'history' && (
+            <div className="wf-history">
+              <aside className="rs-scroll">
+                <h3>已保存的流程</h3>
+
+                {[
+                  ...(doc.graph
+                    ? [{ id: runId, title, count: g.nodes.length, revision: doc.revision, date: '' }]
+                    : []),
+                  ...runs.filter((r) => r.id !== runId),
+                ].map((r) => (
+                  <button
+                    key={r.id}
+                    className={r.id === runId ? 'active' : ''}
+                    onClick={() => leave(() => location.assign('?studio&flow&run=' + r.id))}
+                  >
+                    <strong>
+                      {r.title} · v{r.revision}
+                    </strong>
+                    <small>
+                      {r.count} 步 · {r.id.slice(0, 8)}
+                    </small>
                   </button>
-                </>
-              )}
-            </aside>
-          </div>
+                ))}
+              </aside>
+              <section className="rs-scroll">
+                <h2>节点运行记录</h2>
+                <p>按时间倒序 · 最近 500 条</p>
+                {!doc.history.length && <p>运行流程后，在这里查看每次执行的参数和结果。</p>}
+                {doc.history.map((h) => (
+                  <button
+                    key={h.id}
+                    disabled={!!busy}
+                    className={past?.output.id === h.artifact ? 'active' : ''}
+                    onClick={() => openArtifact(h.artifact)}
+                  >
+                    <CheckCircle2 />
+                    <span>
+                      {names[h.kind]} <small>{h.node}</small>
+                    </span>
+                    <b>{h.count} 个单元</b>
+                    <small>{new Date(h.createdAt).toLocaleString()}</small>
+                    <ArrowUpRight />
+                  </button>
+                ))}
+              </section>
+              <aside className="rs-scroll">
+                {!past ? (
+                  <p>选择记录查看当时的结果</p>
+                ) : (
+                  <>
+                    <h3>{names[past.node.kind]}</h3>
+                    <p>{params(past.node, schema)}</p>
+                    <small>结果 #{past.output.id.slice(0, 8)}</small>
+                    {past.output.upstream && (
+                      <button onClick={() => openArtifact(past.output.upstream!)}>
+                        追溯上游 #{past.output.upstream.slice(0, 8)} <ArrowUpRight />
+                      </button>
+                    )}
+                    <p>样本数 {past.output.count}</p>
+                    {past.node.kind === 'pivot' && (
+                      <p>
+                        {fieldInfo(past.node.params.row, schema)[0]} ×{' '}
+                        {fieldInfo(past.node.params.col, schema)[0]} ·{' '}
+                        {fieldInfo(past.node.params.metric, schema).join(' / ')}
+                      </p>
+                    )}
+                    {past.output.cells?.map((c) => (
+                      <div key={c.id} className="wf-stat">
+                        <span>
+                          格 {c.id} · n={c.codes.length}
+                        </span>
+                        <b>{past.node.kind === 'pivot' && signed(c.value, past.node.params.metric)}</b>
+                      </div>
+                    ))}
+                    {past.output.flags && <p>预警格 {past.output.flags.join('、') || '无'}</p>}
+                    {historyStep && historyStep.kind !== 'source' && (
+                      <button
+                        className="wf-wide"
+                        onClick={() => {
+                          replace({ ...historyStep, params: past.node.params } as Step);
+                          select(historyStep.id);
+                          go('flow');
+                        }}
+                      >
+                        恢复该步参数 <ArrowRight />
+                      </button>
+                    )}
+                    <button onClick={() => download('节点结果', past)}>
+                      <Download />
+                      下载节点结果
+                    </button>
+                  </>
+                )}
+              </aside>
+            </div>
+          )}
+        </div>
+
+        {tab !== 'history' && active && (
+          <Bottom
+            rows={rows}
+            dark={dark}
+            plan={active.params}
+            fields={schema}
+            focus={focus}
+            pick={pick}
+            set={(params) => replace({ ...active, params })}
+            branch={active.id}
+            choose={select}
+            options={choices.map((b) => ({ id: b.id, label: tag(b, g) + ' · ' + params(b) }))}
+            pending={!result}
+          />
         )}
-      </div>
-      <footer className="wf-status">
-        <span>
-          <i />
-          {count} / {g.nodes.length} 已完成
-        </span>
-        <span>{changed ? '有未保存改动' : doc.graph ? '已保存 v' + doc.revision : '新流程'}</span>
-        {busy ? (
-          <span>
-            <LoaderCircle />
-            {busy}
-          </span>
-        ) : error ? (
-          <span role="alert">{error}</span>
-        ) : (
-          <span role="status">
-            {note ||
-              (tab === 'copilot'
-                ? '追问继承当前分支 · 结果按数据版本保存'
-                : '拖动端口重连输入 · 拖动空白处平移 · 滚轮缩放')}
-          </span>
+        {(busy || error || note) && (
+          <button
+            className="desk-message"
+            role={error ? 'alert' : 'status'}
+            onClick={() => {
+              fail('');
+              tell('');
+            }}
+          >
+            {busy || error || note}
+          </button>
         )}
-        <small>数据版本 {runId.slice(0, 8)}</small>
-      </footer>
+      </main>
+      {right && (
+        <Copilot
+          mapMetric={(key) => {
+            drawView({ color: key as View['color'] });
+            go('map');
+          }}
+          locate={locate}
+          schema={schema}
+          evidenceKey={evidenceKey}
+          g={g}
+          runId={runId}
+          revision={doc.revision}
+          pack={pack}
+          view={view}
+          focus={focus}
+          setFocus={pick}
+          outputs={out}
+          selected={n}
+          select={select}
+          turns={turns}
+          semantic={semantic}
+          provider={provider}
+          input={input}
+          compose={compose}
+          locked={locked}
+          wait={wait}
+          ready={!changed && !!doc.graph && count === g.nodes.length}
+          receive={(d, t) => {
+            if (d.executed?.length) {
+              push((prev) => [...prev.slice(-39), g]);
+              queue([]);
+              draw(d.graph!);
+              save(d);
+              refit((f) => f + 1);
+            }
+            setTurns((current) => [t, ...current].slice(0, 60));
+            select(t.b.node);
+            track(t.focus);
+            fail('');
+            if (t.a.node !== t.b.node) setPair([t.a.node, t.b.node]);
+            tell(
+              t.executed.length
+                ? '已执行 ' + t.executed.length + ' 步 · 已保留原分支'
+                : '已读取现有结果 · 未重复计算',
+            );
+          }}
+          compare={(a, b) => {
+            setPair([a, b]);
+            go('compare');
+          }}
+          inspect={(id) => {
+            go('history');
+            void openArtifact(id);
+          }}
+        />
+      )}
       {templates && (
         <div
           className="wf-shade"
@@ -671,15 +776,12 @@ export default function Workflow({
         >
           <section role="dialog" aria-label="分析模板" className="wf-templates rs-scroll">
             <div>
-              <h2>
-                <LayoutTemplate />
-                分析模板
-              </h2>
+              <h2>分析模板</h2>
               <button title="关闭模板" onClick={() => show(false)}>
                 <X />
               </button>
             </div>
-            <p>模板保留节点、参数和连接。套用时使用当前研究区的六项指标。</p>
+            <p>模板将绑定到当前数据版本。</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -699,16 +801,18 @@ export default function Workflow({
             </form>
             {error && <p role="alert">{error}</p>}
             <h3>内置方法</h3>
-            {prebuilt.map((t) => (
-              <button key={t.name} className="wf-preset" onClick={() => loadGraph(t.graph)}>
-                <Grid2X2 />
-                <span>
-                  {t.name}
-                  <small>{t.description}</small>
-                </span>
-                <ArrowRight />
-              </button>
-            ))}
+            {prebuilt
+              .filter((t) => compatible(t.graph))
+              .map((t) => (
+                <button key={t.name} className="wf-preset" onClick={() => loadGraph(t.graph)}>
+                  <Grid2X2 />
+                  <span>
+                    {t.name}
+                    <small>{t.description}</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+              ))}
             <div>
               <h3>我的模板 · {list.length}</h3>
               <input

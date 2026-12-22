@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Map as GLMap } from 'maplibre-gl';
-import { ArrowRight, ArrowLeftRight, Box, Grid2X2, MapPin, ScanLine, Users, Download } from 'lucide-react';
-import { pivot, fields, scale, type Pack, type View, signed, type Unit } from '../pivot';
+import { ScanLine } from 'lucide-react';
+import { fieldInfo, type DataField, scale, type Pack, type View, signed, type Unit } from '../pivot';
 import { StudioMap } from '../StudioMap';
 import {
   branches,
@@ -16,6 +16,7 @@ import {
 } from './model';
 
 export function BranchCompare({
+  schema,
   pairIds,
   g,
   outputs,
@@ -27,6 +28,7 @@ export function BranchCompare({
   apply,
   back,
 }: {
+  schema?: DataField[];
   pairIds?: string[];
   g: Graph;
   outputs: Outputs;
@@ -41,7 +43,7 @@ export function BranchCompare({
   const ps = branches(g),
     [a, setA] = useState(pairIds?.[0] ?? ps[0]?.id),
     [b, setB] = useState(pairIds?.[1] ?? ps[1]?.id);
-  const [solid, change] = useState(false),
+  const [solid, change] = useState(view.solid),
     [maps] = useState(() => new Set<GLMap>());
   const [groupOnly, highlight] = useState(false);
   const left = ps.find((p) => p.id === a),
@@ -49,7 +51,6 @@ export function BranchCompare({
   if (!left || !right)
     return (
       <div className="wf-empty">
-        <ArrowLeftRight />
         <h2>需要两条透视分支</h2>
         <button onClick={back}>返回画布，复制一条透视分支</button>
       </div>
@@ -60,7 +61,7 @@ export function BranchCompare({
   const delta = compare(l, r);
   const similar = left.params.metric === right.params.metric;
   const ready = both.every((p) => outputs[p.id]);
-  const unit = fields[left.params.metric][1];
+  const unit = fieldInfo(left.params.metric, schema)[1];
   const pick = (u: Unit) => setFocus(u.code);
   const diff = r && l ? r.value - l.value : 0;
   const lookup = new Map(pack.rows.map((u) => [u.code, u]));
@@ -68,7 +69,7 @@ export function BranchCompare({
     const result: string[] = [];
     let cur = g.nodes.find((n) => n.id === p.parent);
     while (cur?.kind === 'filter') {
-      result.unshift(params(cur));
+      result.unshift(params(cur, schema));
       const id = cur.parent;
       cur = g.nodes.find((n) => n.id === id);
     }
@@ -77,21 +78,11 @@ export function BranchCompare({
   return (
     <section className="wf-compare">
       <div className="wf-compare-top">
-        <MapPin />
-        跟踪单元
-        <select aria-label="跟踪单元" value={focus.code} onChange={(e) => setFocus(e.target.value)}>
-          {pack.rows.map((u) => (
-            <option key={u.code} value={u.code}>
-              {u.county} · {u.name}
-            </option>
-          ))}
-        </select>
         <button
           aria-pressed={groupOnly}
           className={groupOnly ? 'active' : ''}
           onClick={() => highlight(!groupOnly)}
         >
-          <Users />
           只突出同组
         </button>
         <button
@@ -100,11 +91,10 @@ export function BranchCompare({
             setA(b);
           }}
         >
-          <ArrowLeftRight />
           交换两侧
         </button>
         <button className={solid ? 'active' : ''} onClick={() => change(!solid)}>
-          <Box /> {solid ? '切到 2D' : '切到 3D'}
+          {solid ? '切到 2D' : '切到 3D'}
         </button>
         <button
           disabled={!ready}
@@ -121,7 +111,6 @@ export function BranchCompare({
             })
           }
         >
-          <Download />
           导出对比
         </button>
       </div>
@@ -129,21 +118,12 @@ export function BranchCompare({
         {both.map((p, i) => {
           const { metric, row, col } = p.params,
             c = pair[i],
-            out = outputs[p.id],
-            plan = p.params;
+            out = outputs[p.id];
           const flagged = g.nodes.some(
             (n) => n.kind === 'diagnosis' && n.parent === p.id && outputs[n.id]?.flags?.includes(c?.id || ''),
           );
           const ids = new Set(c?.codes || ['']);
           const domain = new Set(out?.cells?.flatMap((x) => x.codes));
-          const bins =
-            out &&
-            pivot(
-              pack.rows.filter((u) => domain.has(u.code)),
-              plan,
-            );
-          const range = (axis: 'x' | 'y', id: string) =>
-            bins?.[axis].range(Number(id)) + ' ' + fields[axis === 'x' ? col : row][1];
           const model = { ...view, solid, units: true, period: undefined, color: metric, network: false };
           const { colors, cuts } = scale(pack.rows, model);
           const bands =
@@ -161,16 +141,17 @@ export function BranchCompare({
                 >
                   {ps.map((n) => (
                     <option key={n.id} value={n.id} disabled={n === both[1 - i]}>
-                      {tag(n, g)} · {params(n)} · {fields[n.params.metric][0]}
+                      {tag(n, g)} · {params(n)} · {fieldInfo(n.params.metric, schema)[0]}
                     </option>
                   ))}
                 </select>
                 <button onClick={() => apply(p)} disabled={!out?.count}>
-                  用于工作台 <ArrowRight />
+                  查看地图
                 </button>
               </div>
               <p>
-                {fields[row][0]} × {fields[col][0]} · {sourceOf(p)} {out && ' · ' + out.count + ' 个单元'}
+                {fieldInfo(row, schema)[0]} × {fieldInfo(col, schema)[0]} · {sourceOf(p)}{' '}
+                {out && ' · ' + out.count + ' 个单元'}
               </p>
               {!out ? (
                 <div className="wf-empty">
@@ -181,12 +162,13 @@ export function BranchCompare({
               ) : (
                 <>
                   <div className="wf-number">
-                    <b>{c ? signed(c.value, metric) : '未入样'}</b> {c && fields[metric][1]}{' '}
+                    <b>{c ? signed(c.value, metric) : '未入样'}</b> {c && fieldInfo(metric, schema)[1]}{' '}
                     <small>{c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}</small>
                     {flagged && <em>小样本</em>}
                   </div>
                   <div className="wf-map">
                     <StudioMap
+                      schema={schema}
                       dark={dark}
                       maps={maps}
                       pack={pack}
@@ -201,7 +183,7 @@ export function BranchCompare({
                     />
                     <div className="wf-scale">
                       <strong>
-                        {fields[metric][0]} · {fields[metric][1]}
+                        {fieldInfo(metric, schema)[0]} · {fieldInfo(metric, schema)[1]}
                       </strong>
                       {colors.map((color, j) => (
                         <span key={color}>
@@ -209,69 +191,9 @@ export function BranchCompare({
                           {bands[j]}
                         </span>
                       ))}
-                      {solid && <small>高度 · {fields[model.height][0]}</small>}
+                      {solid && <small>高度 · {fieldInfo(model.height, schema)[0]}</small>}
                     </div>
                     <span className="wf-credit">© OpenStreetMap · DataV.GeoAtlas</span>
-                  </div>
-                  <div className="wf-mini-heading">
-                    <Grid2X2 />
-                    交叉透视 · {fields[metric][0]}
-                    <small>
-                      {c
-                        ? '行 ' + range('y', c.id.split('-')[0]) + '　列 ' + range('x', c.id.split('-')[1])
-                        : '选择格子追踪代表单元'}
-                    </small>
-                  </div>
-                  <div
-                    className="wf-results"
-                    style={{
-                      gridTemplateColumns:
-                        'repeat(' +
-                        Math.max(1, new Set(out.cells?.map((x) => x.id.split('-')[1])).size) +
-                        ',1fr)',
-                    }}
-                  >
-                    {Array.from(new Set(out.cells?.map((x) => x.id.split('-')[0])))
-                      .sort()
-                      .flatMap((y) =>
-                        Array.from(new Set(out.cells?.map((x) => x.id.split('-')[1])))
-                          .sort()
-                          .map((x) => {
-                            const key = y + '-' + x,
-                              cell = out.cells?.find((v) => v.id === key);
-                            const max = Math.max(0.01, ...(out.cells || []).map((v) => Math.abs(v.value)));
-                            return cell ? (
-                              <button
-                                key={key}
-                                className={cell === c ? 'is-cell' : ''}
-                                style={{
-                                  background:
-                                    'color-mix(in srgb,' +
-                                    (cell.value < 0 ? '#fa9b37' : 'var(--branch)') +
-                                    ' ' +
-                                    (10 + (Math.abs(cell.value) / max) * 51) +
-                                    '%, var(--panel))',
-                                }}
-                                title={
-                                  range('y', y) +
-                                  ' × ' +
-                                  range('x', x) +
-                                  '　' +
-                                  cell.codes
-                                    .slice(0, 10)
-                                    .map((code) => lookup.get(code)?.name)
-                                    .join('、')
-                                }
-                                onClick={() => setFocus(cell.codes[0])}
-                              >
-                                <b>{signed(cell.value, plan.metric)}</b>
-                                <small>n={cell.codes.length}</small>
-                              </button>
-                            ) : (
-                              <span key={key}>—</span>
-                            );
-                          }),
-                      )}
                   </div>
                 </>
               )}
@@ -291,12 +213,10 @@ export function BranchCompare({
                   ? '未同时入样'
                   : (diff > 0 ? '+' : '') + diff.toFixed(2) + ' ' + unit}
           </b>
-          <small>右侧减左侧 · 颜色表示自身指标，白线标同组，黄线标跟踪单元</small>
         </div>
         {(['same', 'left', 'right'] as const).map((k, i) => (
           <div key={k}>
             <strong>
-              <Users />
               {['两组共有', '仅左组', '仅右组'][i]} · {ready ? delta[k].length : '—'}
             </strong>
             <div className="wf-members">

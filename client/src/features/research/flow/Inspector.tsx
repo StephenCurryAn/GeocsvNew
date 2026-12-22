@@ -1,20 +1,6 @@
-import { axes, fields, metrics, signed, type Plan, type Unit } from '../pivot';
-import {
-  ArrowRight,
-  ArrowDownToLine,
-  ArrowUpRight,
-  Box,
-  ChevronRight,
-  GitBranch,
-  Play,
-  Trash2,
-  RefreshCcw,
-  ScanLine,
-  ListFilter,
-  Database,
-  AlertCircle,
-} from 'lucide-react';
-import { glyph, hue } from './theme';
+import { axes, metrics, fieldInfo, type DataField, type Metric, type Plan, type Unit } from '../pivot';
+import { ArrowUpRight, ChevronRight, Trash2, RefreshCcw, AlertCircle } from 'lucide-react';
+import { hue } from './theme';
 import {
   allowed,
   descend,
@@ -22,7 +8,6 @@ import {
   ops,
   tag,
   textOf,
-  getCell,
   type Step,
   type Graph,
   type Outputs,
@@ -33,6 +18,7 @@ import type { CSSProperties } from 'react';
 
 type Props = {
   g: Graph;
+  schema?: DataField[];
   n: Step;
   out: Outputs;
   focus: Unit;
@@ -50,9 +36,9 @@ type Props = {
 };
 export function Inspector({
   g,
+  schema,
   n,
   out,
-  focus,
   rows,
   locked,
   edit,
@@ -65,13 +51,18 @@ export function Inspector({
   data,
   runId,
 }: Props) {
-  const Icon = glyph[n.kind],
-    branch = tag(n, g),
+  const available = schema?.length ? schema.map((f) => f.key as Metric) : metrics;
+  const numeric = schema?.length
+    ? schema.filter((f) => f.type === 'number').map((f) => f.key as Metric)
+    : metrics;
+  const label = (k: string) => fieldInfo(k, schema)[0];
+  const category = (k: string) => schema?.find((f) => f.key === k)?.type === 'category';
+  const branch = tag(n, g),
     o = out[n.id],
     parent = g.nodes.find((s) => s.id === n.parent);
   const up = parent && out[parent.id],
     need = parent && !up;
-  const cell = getCell(o, focus.code);
+
   const targets = descend(g, n.id).size - 1;
   const valid = g.nodes.filter((p) => allowed(g, n, p));
   const index = new Map(rows.map((u) => [u.code, u.name]));
@@ -87,9 +78,6 @@ export function Inspector({
   return (
     <aside className="wf-inspector" style={{ '--color': hue(n, g) } as CSSProperties}>
       <header>
-        <i>
-          <Icon />
-        </i>
         <div>
           <strong>
             {names[n.kind]} {branch && '· ' + branch}
@@ -105,10 +93,7 @@ export function Inspector({
       <div className="wf-config rs-scroll">
         {parent && (
           <>
-            <h4>
-              <GitBranch />
-              输入
-            </h4>
+            <h4>输入</h4>
             <div className="wf-input">
               <select
                 aria-label="输入节点"
@@ -129,29 +114,23 @@ export function Inspector({
         )}
         {n.kind === 'source' && (
           <>
-            <h4>
-              <Database />
-              当前输入
-            </h4>
-            <p>已归档的六项形态指标，运行编号 {runId.slice(0, 8)}。单步执行从数据库读取这一版结果。</p>
+            <h4>当前输入</h4>
+            <p>数据版本 #{runId.slice(0, 8)}</p>
             <button className="wf-wide" onClick={data}>
-              更换数据与重新测度 <ArrowRight />
+              更换数据与重新测度
             </button>
             <h4>指标字段</h4>
-            {metrics.map((k) => (
+            {available.map((k) => (
               <div className="wf-stat" key={k}>
-                {fields[k][0]}
-                <small>{fields[k][1]}</small>
+                {label(k)}
+                <small>{fieldInfo(k, schema)[1]}</small>
               </div>
             ))}
           </>
         )}
         {n.kind === 'pivot' && (
           <>
-            <h4>
-              <ListFilter />
-              透视参数
-            </h4>
+            <h4>透视参数</h4>
             {(['row', 'col', 'metric'] as const).map((role, i) => (
               <label key={role}>
                 {['行维度', '列维度', '统计值'][i]}
@@ -160,9 +139,14 @@ export function Inspector({
                   value={n.params[role]}
                   onChange={(e) => setPlan({ [role]: e.target.value })}
                 >
-                  {(role === 'metric' ? metrics : axes).map((m) => (
+                  {(role === 'metric'
+                    ? numeric
+                    : schema?.length
+                      ? available.filter((k) => k !== 'shareChange')
+                      : axes
+                  ).map((m) => (
                     <option key={m} value={m}>
-                      {fields[m][0]}
+                      {label(m)}
                     </option>
                   ))}
                 </select>
@@ -192,32 +176,36 @@ export function Inspector({
                 ))}
               </div>
             </div>
-            <p>按正值分位，零值独立成组。切点相同的档位合并。</p>
+
             {!g.nodes.some((s) => s.parent === n.id) && (
               <button className="wf-wide" onClick={add}>
-                <ScanLine /> 添加小样本诊断
+                添加小样本诊断
               </button>
             )}
           </>
         )}
         {n.kind === 'filter' && (
           <>
-            <h4>
-              <ListFilter />
-              筛选条件
-            </h4>
+            <h4>筛选条件</h4>
             <label>
               字段
               <select
                 aria-label="筛选字段"
                 value={n.params.field}
                 onChange={(e) =>
-                  edit({ ...n, params: { ...n.params, field: e.target.value as Predicate['field'] } })
+                  edit({
+                    ...n,
+                    params: {
+                      field: e.target.value as Predicate['field'],
+                      op: category(e.target.value) ? 'eq' : 'gt',
+                      value: category(e.target.value) ? '' : 0,
+                    },
+                  })
                 }
               >
-                {metrics.map((m) => (
+                {available.map((m) => (
                   <option value={m} key={m}>
-                    {fields[m][0]}
+                    {label(m)}
                   </option>
                 ))}
               </select>
@@ -231,36 +219,54 @@ export function Inspector({
                   edit({ ...n, params: { ...n.params, op: e.target.value as Predicate['op'] } })
                 }
               >
-                {Object.entries(ops).map(([key, s]) => (
-                  <option key={key} value={key}>
-                    {s}
-                  </option>
-                ))}
+                {Object.entries(ops)
+                  .filter(([key]) => !category(n.params.field) || ['eq', 'neq'].includes(key))
+                  .map(([key, s]) => (
+                    <option key={key} value={key}>
+                      {s}
+                    </option>
+                  ))}
               </select>
             </label>
             <label>
-              阈值
+              {category(n.params.field) ? '类别' : '阈值'}
+              {category(n.params.field) && (
+                <datalist id="category-choices">
+                  {Array.from(new Set(rows.map((r) => r[n.params.field]).filter((v) => v != null)))
+                    .slice(0, 300)
+                    .map((v) => (
+                      <option key={v} value={v} />
+                    ))}
+                </datalist>
+              )}
               <input
-                type="number"
+                list={category(n.params.field) ? 'category-choices' : undefined}
+                type={category(n.params.field) ? 'text' : 'number'}
                 aria-label="筛选阈值"
-                value={Number.isFinite(n.params.value) ? n.params.value : ''}
+                value={
+                  typeof n.params.value === 'string' || Number.isFinite(n.params.value) ? n.params.value : ''
+                }
                 step="any"
-                onChange={(e) => edit({ ...n, params: { ...n.params, value: e.target.valueAsNumber } })}
+                onChange={(e) =>
+                  edit({
+                    ...n,
+                    params: {
+                      ...n.params,
+                      value: category(n.params.field) ? e.target.value : e.target.valueAsNumber,
+                    },
+                  })
+                }
               />
             </label>
-            <p>单位为{fields[n.params.field][1]}。下游按保留的样本重新确定分位切点。</p>
+
             <button className="wf-wide" onClick={add}>
-              <Box />
               基于筛选结果新建透视
             </button>
           </>
         )}
         {n.kind === 'diagnosis' && (
           <>
-            <h4>
-              <ScanLine />
-              诊断规则
-            </h4>
+            <h4>诊断规则</h4>
             <label>
               最低样本数
               <input
@@ -272,13 +278,9 @@ export function Inspector({
                 onChange={(e) => edit({ ...n, params: { min: e.target.valueAsNumber } })}
               />
             </label>
-            <p>对样本数低于阈值的非空分组作标记，保留全部样本及原始统计值。</p>
           </>
         )}
-        <h4>
-          <ArrowDownToLine />
-          节点结果 {o && <small title={o.id}>#{o.id.slice(0, 7)}</small>}
-        </h4>
+        <h4>节点结果 {o && <small title={o.id}>#{o.id.slice(0, 7)}</small>}</h4>
         {!o ? (
           <p className="wf-muted">
             <AlertCircle />
@@ -288,28 +290,9 @@ export function Inspector({
           <>
             {n.kind === 'pivot' && (
               <>
-                <div className="wf-highlight">
-                  <small>{focus.name} · 所在组</small>
-                  <div>
-                    <b>{cell ? signed(cell.value, n.params.metric) : '已筛除'}</b>{' '}
-                    {cell && fields[n.params.metric][1]}
-                  </div>
-                  <span>
-                    {cell ? '组内 n = ' + cell.codes.length + '　·　' : ''}
-                    {o.cells?.length} 个非空格
-                  </span>
-                </div>
                 <button className="wf-wide" onClick={() => apply(n)} disabled={!o.count}>
-                  在工作台查看此分支 <ArrowRight />
+                  地图查看 · {o.cells?.length} 组
                 </button>
-                {o.cells?.map((c) => (
-                  <button key={c.id} className="wf-row" onClick={() => pick(c.codes[0])}>
-                    <span>{index.get(c.codes[0])}组</span>
-                    <small>n={c.codes.length}</small>
-                    <b>{signed(c.value, n.params.metric)}</b>
-                    <ChevronRight />
-                  </button>
-                ))}
               </>
             )}
             {n.kind === 'diagnosis' && (
@@ -360,7 +343,6 @@ export function Inspector({
       <footer>
         <small>{targets ? '仅运行此步会使下游 ' + targets + ' 个节点待重算' : '此节点没有下游依赖'}</small>
         <button className="wf-primary" disabled={locked || !!need} onClick={() => run('step')}>
-          <Play />
           仅运行此步
         </button>
         {targets > 0 && (

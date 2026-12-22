@@ -1,3 +1,4 @@
+import { schemaForColumns, fieldValue } from './fieldSchema';
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import multer from 'multer';
@@ -448,10 +449,57 @@ export async function bind(pool: Pool, b: any) {
   const base = { mode: b.mode, title: label(b.title), boundary: b.boundary, ...names, years: b.years, refs };
   if (b.mode === 'join') {
     const table = await resolve(b.table, 'table');
+    const features = await boundaryFeatures(boundary.file);
+    const attrs = csv(await fs.readFile(table.file, 'utf8')).rows;
+    if (b.generic === true) {
+      const key = check(table.a, b.mapping?.key);
+      const columns = table.a.fields.filter((f) => f !== key);
+      if (!columns.length || columns.length > 256 || columns.some((f) => f.length > 200))
+        throw Error('请提供 1 至 256 个名称不超过 200 字的字段');
+      const fields = schemaForColumns(columns, attrs);
+      if (fields.length < 2 || !fields.some((f) => f.type === 'number'))
+        throw Error('透视至少需要两个属性列，其中一个为数值。');
+      const lookup = new Map<string, Record<string, string>>();
+      for (const r of attrs) {
+        const code = label(r[key]);
+        if (!code || lookup.has(code)) throw Error('编码为空或重复');
+        lookup.set(code, r);
+      }
+      const rows = features.map((f) => {
+        const props = f.properties || {},
+          code = label(props[names.code]),
+          name = label(props[names.name]),
+          record = lookup.get(code);
+        if (!code || !name || !record) throw Error('未匹配的边界 · ' + code);
+        lookup.delete(code);
+        return {
+          base: null,
+          edge: null,
+          road: null,
+          junction: null,
+          distance: null,
+          shareChange: null,
+          ...Object.fromEntries(
+            fields.map((field, i) => [field.key, fieldValue(record[columns[i]], field.type)]),
+          ),
+          code,
+          name,
+          county: label(props[names.county || '']) || '研究区',
+          area: area(f) / 1e6,
+          geometry: f.geometry,
+          anchor: pointOnFeature(f).geometry.coordinates.slice(0, 2),
+        };
+      });
+      if (lookup.size) throw Error('指标表存在未匹配编码');
+      return {
+        binding: { ...base, table: b.table, mapping: { key }, generic: true, fields },
+        rows,
+        expected: rows.length,
+      };
+    }
     const mapping = Object.fromEntries(['key', ...keys].map((k) => [k, check(table.a, b.mapping?.[k])]));
     if (new Set(Object.values(mapping)).size !== 7) throw Error('编码和六个指标须分别绑定不同字段');
-    const features = await boundaryFeatures(boundary.file);
-    const rows = joinIndicators(features, csv(await fs.readFile(table.file, 'utf8')).rows, mapping, names);
+    const rows = joinIndicators(features, attrs, mapping, names);
     return { binding: { ...base, table: b.table, mapping }, rows, expected: rows.length };
   }
   if (!Array.isArray(b.rasters) || b.rasters.length !== 3) throw Error('请绑定三期土地覆被');

@@ -1,26 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { validateGraph, type Graph, type Node, type Output, type Row } from './flowEngine';
+import { availableFields, type DataField } from './fieldSchema';
 import type { Intent, Current } from './copilotIntent';
 
 type Filter = NonNullable<Intent['filter']>;
 type Data = Row & { name: string; county: string };
-const fields = {
-  base: '建成占比',
-  edge: '建成边缘密度',
-  road: '路网密度',
-  junction: '路口密度',
-  distance: '距国省道',
-  shareChange: '建成占比净变化',
-};
-const units = {
-  base: '%',
-  edge: 'm/ha',
-  road: 'km/km²',
-  junction: '个/km²',
-  distance: 'km',
-  shareChange: '百分点',
-};
-const symbols = { gt: '>', gte: '≥', lt: '<', lte: '≤' };
+const symbols = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', neq: '≠' };
 const branches = (g: Graph) => g.nodes.filter((s) => s.kind === 'pivot');
 const tag = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 export function chain(g: Graph, b: Node) {
@@ -35,13 +20,19 @@ export function chain(g: Graph, b: Node) {
 }
 const threshold = (g: Graph, n: Node) =>
   g.nodes.find((s) => s.kind === 'diagnosis' && s.parent === n.id)?.params.min as number | undefined;
-const describe = (f: Filter) => fields[f.field] + symbols[f.op] + f.value + ' ' + units[f.field];
+const dictionaries = (extra?: DataField[]) => ({
+  fields: { ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.label])) },
+  units: { ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.unit || ''])) },
+});
+const describe = (f: Filter, fields: Record<string, string>, units: Record<string, string>) =>
+  fields[f.field] + symbols[f.op] + f.value + ' ' + (units[f.field] || '');
 const label = (p: Current) =>
   (p.k === 3 ? '三分位' : '四分位') + ' · ' + (p.stat === 'mean' ? '均值' : '中位数');
 const same = (a: object, b: object) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 const key = () => 'ai' + randomUUID().slice(0, 12);
-export function contextualize(question: string, graph: Graph, branch: Node) {
+export function contextualize(question: string, graph: Graph, branch: Node, extra?: DataField[]) {
+  const { fields } = dictionaries(extra);
   const q = question.trim();
   const match = q.match(
     /^(?:(?:那|再|把它|把阈值|下限|上限|阈值)\s*)*(?:改成|改为|换成|调到|设为|改到|提高到|降到|调整为)\s*(-?\d+(?:\.\d+)?)\s*(?:呢|试试)?[？?。]?$/,
@@ -115,7 +106,9 @@ export function compile(g: Graph, base: string, previous: string | undefined, in
   if (nodes.length > 64) throw Error('这次实验会超过 64 个节点。请先保存模板并精简分支。');
   return { graph: validateGraph({ nodes }), left: ref, right };
 }
-const signed = (n: number) => (n > 0 ? '+' : '') + n.toFixed(2);
+const formatValue = (v: unknown) =>
+  typeof v === 'number' ? String(Number(v.toFixed(4))) : String(v ?? '缺测');
+const signed = (n: number) => (Number.isFinite(n) ? (n > 0 ? '+' : '') + n.toFixed(2) : '缺测');
 export function evidence(
   plan: ReturnType<typeof compile>,
   outputs: Record<string, Output>,
@@ -123,7 +116,9 @@ export function evidence(
   focus: string,
   intent: Intent,
   question = '',
+  extra?: DataField[],
 ) {
+  const { fields, units } = dictionaries(extra);
   const { graph, left, right } = plan;
   // Resolve names only within this run. Never guess among same-name towns.
   const named = data.filter((r) => r.name?.length >= 2 && question.includes(r.name));
@@ -162,7 +157,7 @@ export function evidence(
       artifact: out.id,
       label: label(params),
       params,
-      filters: chain(graph, node).map((n) => describe(n.params as Filter)),
+      filters: chain(graph, node).map((n) => describe(n.params as Filter, fields, units)),
       min,
       flags: min === undefined ? undefined : out.cells.filter((c) => c.codes.length < min).length,
       count: out.count,
@@ -170,11 +165,11 @@ export function evidence(
       exclusion: failed
         ? fields[failed.field] +
           '为 ' +
-          Number(rows.get(unitCode)![failed.field].toFixed(4)) +
+          formatValue(rows.get(unitCode)![failed.field]) +
           ' ' +
           units[failed.field] +
           '，未满足 ' +
-          describe(failed)
+          describe(failed, fields, units)
         : undefined,
       total: out.cells.length,
       n: cell?.codes.length ?? 0,

@@ -228,11 +228,7 @@
   text-align: center;
   font: 11px/16px var(--mono);
 }
-.dark .rs-gl .geo-label:not(.city, .sea) {
-  background: #072135da;
-  color: #e0f4ff;
-  border: 1px solid #93ecfd35;
-}
+
 .rs-readout {
   font-size: 12px;
 }

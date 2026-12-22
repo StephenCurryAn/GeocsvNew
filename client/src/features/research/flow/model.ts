@@ -1,6 +1,10 @@
-import { fields, initial, type Metric, type Plan } from '../pivot.ts';
+import { fieldInfo, type DataField, initial, type Metric, type Plan } from '../pivot.ts';
 export type Kind = 'source' | 'filter' | 'pivot' | 'diagnosis';
-export type Predicate = { field: Metric; op: 'gt' | 'gte' | 'lt' | 'lte'; value: number };
+export type Predicate = {
+  field: Metric;
+  op: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq';
+  value: number | string;
+};
 export type Step = { id: string; x: number; y: number; parent?: string } & (
   | { kind: 'source'; params: Record<string, never> }
   | { kind: 'pivot'; params: Plan }
@@ -36,23 +40,23 @@ export type Document = {
 };
 export type Template = { id: string; name: string; graph: Graph; createdAt: string };
 export type Branch = Step & { kind: 'pivot' };
-export const names = { source: '形态指标', filter: '样本筛选', pivot: '交叉透视', diagnosis: '样本诊断' };
-export const ops = { gt: '>', gte: '≥', lt: '<', lte: '≤' };
+export const names = { source: '输入数据', filter: '样本筛选', pivot: '交叉透视', diagnosis: '样本诊断' };
+export const ops = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', neq: '≠' };
 export const statName = (p: Plan) => (p.stat === 'mean' ? '均值' : '中位数');
 export const quant = (k: number) => (k === 3 ? '三分位' : '四分位');
-export const params = (step: Step) => {
+export const params = (step: Step, schema?: DataField[]) => {
   switch (step.kind) {
     case 'source':
-      return '街镇边界 · 6 项指标';
+      return '空间统计单元';
     case 'filter':
       return (
-        fields[step.params.field][0] +
+        fieldInfo(step.params.field, schema)[0] +
         ' ' +
         ops[step.params.op] +
         ' ' +
         step.params.value +
         ' ' +
-        fields[step.params.field][1]
+        fieldInfo(step.params.field, schema)[1]
       );
     case 'diagnosis':
       return '小样本阈值 n < ' + step.params.min;

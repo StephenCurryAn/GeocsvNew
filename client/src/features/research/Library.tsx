@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Database,
   Layers,
   Route,
   UploadCloud,
@@ -8,15 +7,11 @@ import {
   Check,
   Search,
   ArrowRight,
-  History,
   Table2,
   Grid3x3,
-  FilePlus2,
-  Play,
-  MapPinned,
   LoaderCircle,
 } from 'lucide-react';
-import { metrics, fields } from './pivot';
+import { metrics, fields, type DataField } from './pivot';
 
 type Kind = 'boundary' | 'roads' | 'raster' | 'table';
 type Asset = {
@@ -52,6 +47,8 @@ export type Binding = {
   excluded: number[];
   table: string;
   mapping: Record<string, string>;
+  generic?: boolean;
+  fields?: DataField[];
   refs?: Pick<Asset, 'name' | 'version' | 'digest' | 'id'>[];
 };
 const defaults: Binding = {
@@ -108,6 +105,8 @@ const auto = (a: Asset): Partial<Binding> => {
     return {
       table: a.id,
       mode: 'join',
+      generic:
+        a.fields.length !== 7 || !metrics.every((k) => find(a, k, fields[k][0], fields[k].join(' / '))),
       mapping: {
         key: find(a, 'code', 'id', '街镇代码', '编码', 'adcode'),
         ...Object.fromEntries(metrics.map((k) => [k, find(a, k, fields[k][0], fields[k].join(' / '))])),
@@ -362,20 +361,9 @@ export function Library({
   return (
     <dialog ref={ref} className="lib" onCancel={close} aria-label="数据集库">
       <header>
-        <Database />
         <strong>数据集库</strong>
         <span>本机研究空间</span>
-        <button onClick={() => view(!history)}>
-          {history ? (
-            <>
-              <FilePlus2 /> 返回绑定
-            </>
-          ) : (
-            <>
-              <History /> 运行记录
-            </>
-          )}
-        </button>
+        <button onClick={() => view(!history)}>{history ? <>返回绑定</> : <>运行记录</>}</button>
         <button onClick={close} title="关闭数据集库">
           <X />
         </button>
@@ -544,7 +532,7 @@ export function Library({
           >
             <div className="rs-scroll lib-scroll">
               <div className="rs-row">
-                <h3>城市形态分析</h3>
+                <h3>{join ? '属性挂接' : '城市形态分析'}</h3>
                 <small>
                   {ready} / {bound.length} 份数据已选
                 </small>
@@ -570,9 +558,7 @@ export function Library({
                   onChange={(e) => patch({ title: e.target.value })}
                 />
               </label>
-              <h4>
-                <MapPinned /> 研究单元
-              </h4>
+              <h4>研究单元</h4>
               <Select
                 label="边界面"
                 options={of('boundary')}
@@ -593,62 +579,89 @@ export function Library({
                   ))}
                 </div>
               )}
-              <h4>
-                <Grid3x3 /> {join ? '指标时期' : '土地覆被'} <small>年份从早到晚</small>
-              </h4>
-              {data.years.map((year, i) => (
-                <div className="lib-year" key={i}>
-                  <label>
-                    <span>{['基期', '中期', '末期'][i]}</span>
-                    <input
-                      type="number"
-                      min={1800}
-                      max={2200}
-                      required
-                      value={year || ''}
-                      onChange={(e) =>
-                        patch({ years: data.years.map((v, j) => (i === j ? Number(e.target.value) : v)) })
-                      }
-                    />
-                  </label>
-                  {!join && (
-                    <Select
-                      label={['基期栅格', '中期栅格', '末期栅格'][i]}
-                      options={of('raster')}
-                      value={data.rasters[i]}
-                      onChange={(v) => patch({ rasters: data.rasters.map((id, j) => (i === j ? v : id)) })}
-                    />
-                  )}
-                </div>
-              ))}
-              {join ? (
+              {!(join && data.generic) && (
                 <>
                   <h4>
-                    <Table2 /> 已有指标
+                    {join ? '指标时期' : '土地覆被'} <small>年份从早到晚</small>
                   </h4>
+                  {data.years.map((year, i) => (
+                    <div className="lib-year" key={i}>
+                      <label>
+                        <span>{['基期', '中期', '末期'][i]}</span>
+                        <input
+                          type="number"
+                          min={1800}
+                          max={2200}
+                          required
+                          value={year || ''}
+                          onChange={(e) =>
+                            patch({ years: data.years.map((v, j) => (i === j ? Number(e.target.value) : v)) })
+                          }
+                        />
+                      </label>
+                      {!join && (
+                        <Select
+                          label={['基期栅格', '中期栅格', '末期栅格'][i]}
+                          options={of('raster')}
+                          value={data.rasters[i]}
+                          onChange={(v) =>
+                            patch({ rasters: data.rasters.map((id, j) => (i === j ? v : id)) })
+                          }
+                        />
+                      )}
+                    </div>
+                  ))}
+                </>
+              )}
+              {join ? (
+                <>
+                  <h4>属性绑定</h4>
                   <Select
                     label="指标表"
                     value={data.table}
                     options={of('table')}
                     onChange={(id) => (id ? bindAsset(byId(id)!) : patch({ table: '' }))}
                   />
-                  <p>
-                    按编码一一对应。六项指标单位与工作台一致，保留编码前导零。{' '}
-                    <a
-                      style={{ color: 'var(--accent)' }}
-                      download="形态指标模板.csv"
-                      href={
-                        'data:text/csv;charset=utf-8,' +
-                        encodeURIComponent(
-                          '\uFEFF街镇代码,' + metrics.map((m) => fields[m].join(' / ')).join(',') + '\r\n',
-                        )
-                      }
+                  <div className="rs-seg">
+                    <button
+                      type="button"
+                      className={data.generic ? 'on' : ''}
+                      onClick={() => patch({ generic: true })}
                     >
-                      下载 CSV 表头
-                    </a>
-                  </p>
+                      通用字段
+                    </button>
+                    <button
+                      type="button"
+                      className={!data.generic ? 'on' : ''}
+                      onClick={() => patch({ generic: false })}
+                    >
+                      六项形态指标
+                    </button>
+                  </div>
+                  {data.generic ? (
+                    <p>
+                      按编码一一挂接，自动识别数值和类别。
+                      {table && '共 ' + (table.fields.length - 1) + ' 个属性列。'}
+                    </p>
+                  ) : (
+                    <p>
+                      按编码一一对应。六项指标单位与工作台一致，保留编码前导零。{' '}
+                      <a
+                        style={{ color: 'var(--accent)' }}
+                        download="形态指标模板.csv"
+                        href={
+                          'data:text/csv;charset=utf-8,' +
+                          encodeURIComponent(
+                            '\uFEFF街镇代码,' + metrics.map((m) => fields[m].join(' / ')).join(',') + '\r\n',
+                          )
+                        }
+                      >
+                        下载 CSV 表头
+                      </a>
+                    </p>
+                  )}
                   {table &&
-                    ['key', ...metrics].map((k) => (
+                    (data.generic ? ['key'] : ['key', ...metrics]).map((k) => (
                       <Select
                         key={k}
                         label={k === 'key' ? '匹配编码' : fields[k as keyof typeof fields].join(' / ')}
@@ -675,9 +688,7 @@ export function Library({
                       <input value={exclude} onChange={(e) => setExclude(e.target.value)} />
                     </label>
                   </div>
-                  <h4>
-                    <Route /> 道路网络
-                  </h4>
+                  <h4>道路网络</h4>
                   <Select
                     label="车行道路"
                     options={of('roads')}
@@ -720,7 +731,7 @@ export function Library({
                 恢复内置
               </button>
               <button className="rs-primary" type="submit" disabled={!!busy || ready !== bound.length}>
-                {busy ? <LoaderCircle /> : <Play />}
+                {busy && <LoaderCircle />}
                 {join ? '核对并挂接指标' : '确认并计算'}
               </button>
             </footer>

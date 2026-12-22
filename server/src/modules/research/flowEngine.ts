@@ -1,6 +1,6 @@
+import { availableFields, type DataField } from './fieldSchema';
 import { randomUUID } from 'node:crypto';
-export const metrics = ['base', 'edge', 'road', 'junction', 'distance', 'shareChange'] as const;
-export type Metric = (typeof metrics)[number];
+export type Metric = string;
 export type Axis = Exclude<Metric, 'shareChange'>;
 export type Kind = 'source' | 'filter' | 'pivot' | 'diagnosis';
 export type Node = {
@@ -12,7 +12,7 @@ export type Node = {
   params: Record<string, any>;
 };
 export type Graph = { nodes: Node[] };
-export type Row = { code: string } & Record<Metric, number>;
+export type Row = { code: string; [key: string]: any };
 export type Output = {
   id: string;
   upstream?: string;
@@ -20,6 +20,7 @@ export type Output = {
   codes?: string[];
   cells?: { id: string; value: number; codes: string[] }[];
   flags?: string[];
+
   createdAt: string;
 };
 export type Entry = {
@@ -33,11 +34,15 @@ export type Entry = {
 const obj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const keys = (v: object, allowed: string[]) => Object.keys(v).every((k) => allowed.includes(k));
 const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-const metric = (v: unknown) => metrics.includes(v as Metric);
+
 function fail(message: string): never {
   throw Error(message);
 }
-export function validateGraph(raw: unknown): Graph {
+export function validateGraph(raw: unknown, extra?: DataField[]): Graph {
+  const schema = availableFields(extra);
+  const field = (v: unknown) => schema.find((f) => f.key === v);
+  const metric = (v: unknown) =>
+    !!field(v) || (extra === undefined && typeof v === 'string' && /^extra_[a-f0-9]{16}$/.test(v));
   if (
     !obj(raw) ||
     !keys(raw, ['nodes']) ||
@@ -70,8 +75,11 @@ export function validateGraph(raw: unknown): Graph {
       if (
         !keys(p, ['field', 'op', 'value']) ||
         !metric(p.field) ||
-        !['gt', 'gte', 'lt', 'lte'].includes(p.op) ||
-        !finite(p.value)
+        !['gt', 'gte', 'lt', 'lte', 'eq', 'neq'].includes(p.op) ||
+        (field(p.field)?.type === 'category' ||
+        (!field(p.field) && extra === undefined && typeof p.value === 'string')
+          ? !['eq', 'neq'].includes(p.op) || typeof p.value !== 'string' || p.value.length > 500
+          : !finite(p.value))
       )
         fail('筛选参数无效');
     } else if (n.kind === 'pivot') {
@@ -83,6 +91,7 @@ export function validateGraph(raw: unknown): Graph {
         p.col === 'shareChange' ||
         p.row === p.col ||
         !metric(p.metric) ||
+        field(p.metric)?.type === 'category' ||
         ![3, 4].includes(p.k) ||
         !['mean', 'median'].includes(p.stat)
       )
@@ -118,18 +127,32 @@ export function validateGraph(raw: unknown): Graph {
   };
 }
 function dimension(rows: Row[], key: Metric, k: number) {
+  if (rows.some((r) => typeof r[key] === 'string')) {
+    const labels = [
+      ...new Set(
+        rows
+          .map((r) => r[key])
+          .filter((v) => v !== null && v !== undefined && v !== '')
+          .map(String),
+      ),
+    ].sort();
+    const ids = new Map(labels.map((v, i) => [v, i + 1]));
+    return (v: unknown) => (v === null || v === undefined ? -1 : (ids.get(String(v)) ?? -1));
+  }
+  const dynamic = key.startsWith('extra_');
   const nums = rows
     .map((r) => r[key])
-    .filter((v) => v > 0)
+    .filter((v) => Number.isFinite(v) && (dynamic || v > 0))
     .sort((a, b) => a - b);
   const cuts = [
     ...new Set(
       Array.from({ length: k - 1 }, (_, i) => nums[Math.floor(((i + 1) * (nums.length - 1)) / k)]).filter(
-        (x) => x < nums[nums.length - 1]!,
+        (x) => x < nums[nums.length - 1],
       ),
     ),
   ];
-  return (v: number) => (!Number.isFinite(v) ? -1 : v === 0 ? 0 : 1 + cuts.filter((c) => v > c).length);
+  return (v: number) =>
+    !Number.isFinite(v) ? -1 : !dynamic && v === 0 ? 0 : 1 + cuts.filter((c) => v > c).length;
 }
 export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
   const createdAt = new Date().toISOString(),
@@ -141,13 +164,19 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
     const { field, op, value } = n.params;
     const codes = selected
       .filter((r) =>
-        op === 'gt'
-          ? r[field as Metric] > value
-          : op === 'gte'
-            ? r[field as Metric] >= value
-            : op === 'lt'
-              ? r[field as Metric] < value
-              : r[field as Metric] <= value,
+        r[field] == null
+          ? false
+          : op === 'eq'
+            ? r[field] != null && String(r[field]) === String(value)
+            : op === 'neq'
+              ? r[field] != null && String(r[field]) !== String(value)
+              : op === 'gt'
+                ? r[field as Metric] > value
+                : op === 'gte'
+                  ? r[field as Metric] >= value
+                  : op === 'lt'
+                    ? r[field as Metric] < value
+                    : r[field as Metric] <= value,
       )
       .map((r) => r.code);
     return { id, createdAt, count: codes.length, codes };
@@ -158,21 +187,26 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
       x = dimension(selected, p.col, p.k);
     const groups = new Map<string, Row[]>();
     for (const r of selected) {
-      const key = y(r[p.row as Metric]) + '-' + x(r[p.col as Metric]);
+      const yi = y(r[p.row as Metric]),
+        xi = x(r[p.col as Metric]);
+      if (yi < 0 || xi < 0 || !Number.isFinite(r[p.metric as Metric])) continue;
+      const key = yi + '-' + xi;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(r);
     }
     const cells = [...groups]
       .map(([id, items]) => {
         items.sort((a, b) => b[p.metric as Metric] - a[p.metric as Metric] || a.code.localeCompare(b.code));
-        const v = items.map((r) => r[p.metric as Metric]),
+        const v = items.map((r) => r[p.metric as Metric]).filter(Number.isFinite),
           len = v.length;
-        const value =
-          p.stat === 'mean'
+        const value = !len
+          ? NaN
+          : p.stat === 'mean'
             ? v.reduce((a, b) => a + b, 0) / len
             : (v[Math.floor(len / 2)] + v[Math.floor((len - 1) / 2)]) / 2;
         return { id, value, codes: items.map((r) => r.code) };
       })
+      .filter((c) => Number.isFinite(c.value))
       .sort((a, b) => b.value - a.value);
     return { id, createdAt, count: selected.length, cells };
   }

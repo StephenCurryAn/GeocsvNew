@@ -1,4 +1,4 @@
-export const fields = {
+const builtin = {
   base: ['建成占比', '%'],
   edge: ['建成边缘密度', 'm/ha'],
   road: ['路网密度', 'km/km²'],
@@ -6,9 +6,33 @@ export const fields = {
   distance: ['距国省道', 'km'],
   shareChange: ['建成占比净变化', '百分点'],
 } as const;
-export type Metric = keyof typeof fields;
+export type BuiltinMetric = keyof typeof builtin;
+export type Metric = BuiltinMetric;
+export const fields = new Proxy(builtin as Record<Metric, readonly [string, string]>, {
+  get(target, key) {
+    return typeof key === 'string' ? (target[key as Metric] ?? [key, '']) : undefined;
+  },
+});
+export type DataField = { key: string; label: string; type: 'number' | 'category'; unit?: string };
+export function fieldInfo(key: string, schema: DataField[] = []): [string, string] {
+  const f = schema.find((f) => f.key === key);
+  if (f) return [f.label, f.unit || ''];
+  return fields[key as BuiltinMetric] ? [...fields[key as BuiltinMetric]] : [key, ''];
+}
+export function defaultPlan(schema: DataField[]): Plan | null {
+  const numbers = schema.filter((f) => f.type === 'number'),
+    axes = schema.filter((f) => f.key !== 'shareChange');
+  if (!numbers.length || axes.length < 2) return null;
+  return {
+    k: 3,
+    stat: 'mean',
+    row: axes[0].key as Axis,
+    col: axes[1].key as Axis,
+    metric: numbers[0].key as Metric,
+  };
+}
 export type Axis = Exclude<Metric, 'shareChange'>;
-export const metrics = Object.keys(fields) as Metric[];
+export const metrics = Object.keys(fields) as BuiltinMetric[];
 export const axes = metrics.filter((f): f is Axis => f !== 'shareChange');
 export type Unit = Record<Metric, number> & {
   code: string;
@@ -42,7 +66,7 @@ export type View = {
 export const defaultView: View = {
   height: 'base',
   color: 'shareChange',
-  lift: 100,
+  lift: 70,
   palette: 'sea',
   solid: true,
   labels: true,
@@ -50,7 +74,8 @@ export const defaultView: View = {
   units: true,
 };
 export type Cell = { id: string; list: Unit[]; value: number };
-export const signed = (v: number, m: Metric) => (v > 0 && m === 'shareChange' ? '+' : '') + v.toFixed(2);
+export const signed = (v: number, m: Metric) =>
+  !Number.isFinite(v) ? '—' : (v > 0 && m === 'shareChange' ? '+' : '') + v.toFixed(2);
 function dimension(rows: Unit[], key: Axis, k: number) {
   const numbers = rows
     .map((u) => u[key])
@@ -109,12 +134,15 @@ export const schemes = {
 export function scale(rows: Unit[], v: View) {
   const colors = schemes[v.palette],
     change = v.color === 'shareChange';
-  const vals = rows.map((u) => u[v.color]).sort((a, b) => a - b);
+  const vals = rows
+    .map((u) => u[v.color])
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
   const cuts = change
     ? [0, 1, 2, 4]
     : v.period !== undefined
       ? [10, 25, 50, 75]
-      : [0.2, 0.4, 0.6, 0.8].map((q) => vals[Math.floor(q * (vals.length - 1))]);
+      : [0.2, 0.4, 0.6, 0.8].map((q) => vals[Math.floor(q * (vals.length - 1))] ?? 0);
   const bin = (x: number) =>
     change
       ? x < 0
@@ -129,5 +157,9 @@ export function scale(rows: Unit[], v: View) {
                 ? 4
                 : 5
       : 1 + cuts.filter((t) => x > t).length;
-  return { colors: change ? colors : colors.slice(1), cuts, hex: (u: Unit) => colors[bin(u[v.color])] };
+  return {
+    colors: change ? colors : colors.slice(1),
+    cuts,
+    hex: (u: Unit) => (Number.isFinite(u[v.color]) ? colors[bin(u[v.color])] : '#9aa7b5'),
+  };
 }

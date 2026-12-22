@@ -1,3 +1,4 @@
+import { evidenceRouter } from './evidenceRouter';
 import { createFlowRouter } from './flowRouter';
 import { Router } from 'express';
 import type { Pool, PoolClient } from 'pg';
@@ -29,6 +30,7 @@ export function createResearchRouter(pool: Pool) {
       initialized = undefined;
       throw error;
     }));
+  router.use(evidenceRouter(pool, init));
   router.use(catalogRouter(pool, init));
   router.use(createFlowRouter(pool, init));
   const latest = async (runId?: string) => {
@@ -136,7 +138,8 @@ export function createResearchRouter(pool: Pool) {
         throw new Error('计算结果缺少街镇或包含重复代码');
       const metrics = ['base', 'edge', 'road', 'junction', 'distance', 'shareChange'];
       const invalid = rows.find((r) => metrics.some((field) => !Number.isFinite(r[field])));
-      if (invalid) throw new Error(invalid.code + ' 存在缺测指标，请检查三期覆盖及路网版本');
+      if (invalid && inputs?.binding.mode !== 'join')
+        throw new Error(invalid.code + ' 存在缺测指标，请检查三期覆盖及路网版本');
       await client.query('BEGIN');
       try {
         await client.query(

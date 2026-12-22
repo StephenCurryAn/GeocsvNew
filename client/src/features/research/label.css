@@ -1,0 +1,37 @@
+.rs-map .rs-gl .geo-label {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: #17364e;
+  text-shadow:
+    -1px 0 1px #f7fbff,
+    1px 0 1px #f7fbff,
+    0 -1px 1px #f7fbff,
+    0 1px 2px #f7fbff;
+  pointer-events: none;
+}
+.rs-map .rs-gl .geo-label span {
+  display: block;
+}
+.dark .rs-map .rs-gl .geo-label {
+  background: transparent;
+  color: #d5e9fa;
+  text-shadow:
+    -1px 0 1px #102438,
+    1px 0 1px #102438,
+    0 -1px 1px #102438,
+    0 1px 2px #102438;
+}
+.rs-map .rs-gl .geo-label.city {
+  color: #69839a;
+}
+.rs-map .rs-gl .geo-label.sea {
+  color: #547fa2;
+}
+.dark .rs-map .rs-gl .geo-label.city {
+  color: #a0b8cc;
+}
+.dark .rs-map .rs-gl .geo-label.sea {
+  color: #6999c0;
+}

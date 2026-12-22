@@ -2,13 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { Map as GLMap, Marker, ScaleControl, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
-import { AmbientLight, DirectionalLight, LightingEffect, type Color } from '@deck.gl/core';
+import {
+  AmbientLight,
+  DirectionalLight,
+  LightingEffect,
+  WebMercatorViewport,
+  type Color,
+} from '@deck.gl/core';
 import { GeoJsonLayer, PathLayer } from '@deck.gl/layers';
 import { Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
-import { scale, fields, signed, type Pack, type View, type Unit } from './pivot';
+import { scale, fieldInfo, signed, type DataField, type Pack, type View, type Unit } from './pivot';
+import './label.css';
 
 type MapProps = {
   pack: Pack;
+  schema?: DataField[];
   view: View;
   dark: boolean;
   maps: Set<GLMap>;
@@ -124,6 +132,19 @@ function rgb(hex: string, alpha: number): Color {
   const n = parseInt(hex.slice(1), 16);
   return [n >> 16, (n >> 8) & 255, n & 255, alpha];
 }
+function elevationModel(p: MapProps) {
+  const { view: v, pack } = p;
+  const values = pack.rows
+    .map((u) => u[v.height])
+    .filter((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  const max = v.period !== undefined ? 100 : Math.max(0.0001, ...values);
+  const bounds = pack.bounds;
+  const lift = bounds
+    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 104))
+    : 215;
+  return (u: Unit) =>
+    v.solid && Number.isFinite(u[v.height]) ? (Math.max(0, u[v.height]) / max) * v.lift * lift : 0;
+}
 function createLayers(p: MapProps) {
   const network =
     p.pack.roads && p.view.network
@@ -143,13 +164,15 @@ function createLayers(p: MapProps) {
   const { view: v, focus, selected, pack, dark } = p;
   const units = new Map(pack.rows.map((u) => [u.code, u]));
   const surface = scale(pack.rows, v);
-  const max = v.period !== undefined ? 100 : Math.max(0.0001, ...pack.rows.map((u) => u[v.height]));
+  const elevation = elevationModel(p);
   const bounds = pack.bounds;
   const lift = bounds
     ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 104))
     : 215;
-  const height = (f: Shape) =>
-    v.solid ? (units.get(f.properties.code)![v.height] / max) * v.lift * lift : 0;
+  const height = (f: Shape) => {
+    const u = units.get(f.properties.code);
+    return u ? elevation(u) : 0;
+  };
   const getFillColor = (f: Shape): Color => {
     const unit = units.get(f.properties.code)!;
     return selected.size && !selected.has(unit.code)
@@ -212,6 +235,8 @@ export function StudioMap(props: MapProps) {
   const host = useRef<HTMLDivElement>(null);
   const state = useRef(props);
   const active = useRef<{ map: GLMap; overlay: MapLibreOverlay }>();
+  const updateLabelsRef = useRef<() => void>(() => {});
+  const refreshLabelsRef = useRef<() => void>(() => {});
   const [error, setError] = useState('');
   const [brush, setBrush] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; u: Unit }>();
@@ -222,6 +247,8 @@ export function StudioMap(props: MapProps) {
     const ctx = active.current;
     if (!ctx) return;
     const { map, overlay } = ctx;
+    if (prev.pack !== props.pack) refreshLabelsRef.current();
+    updateLabelsRef.current();
     if ((prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap) && map.getLayer('land')) {
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
         map.setPaintProperty(key, field, props.dark ? dark : light);
@@ -290,24 +317,74 @@ export function StudioMap(props: MapProps) {
       effects: [lighting],
       onError: (e) => setError(e.message),
     });
-    const localLabels: [string, number, number, string][] = p.pack.bounds
-      ? p.pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
-      : [];
-    const markers = [...localLabels, ...labels].map(([name, lon, lat, cls]) => {
-      const element = document.createElement('div');
-      element.textContent = name;
-      element.className = 'geo-label ' + cls;
-      return new Marker({ element }).setLngLat([lon, lat]).addTo(map);
-    });
+    let localLabels: [string, number, number, string][] = [];
+    let markers: Marker[] = [];
+    const refreshLabels = () => {
+      markers.forEach((m) => m.remove());
+      const pack = state.current.pack;
+      localLabels = pack.bounds
+        ? pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
+        : [];
+      markers = [...localLabels, ...labels].map(([name, lon, lat, cls]) => {
+        const element = document.createElement('div');
+        const text = document.createElement('span');
+        text.textContent = name;
+        element.appendChild(text);
+        element.className = 'geo-label ' + cls;
+        return new Marker({ element }).setLngLat([lon, lat]).addTo(map);
+      });
+    };
+    refreshLabels();
+    refreshLabelsRef.current = refreshLabels;
     const updateLabels = () => {
+      const latest = state.current;
+      const elevation = elevationModel(latest);
+      const byName = new Map(latest.pack.rows.map((u) => [u.name, u]));
+      const center = map.getCenter();
+      const viewport = new WebMercatorViewport({
+        width: el.clientWidth,
+        height: el.clientHeight,
+        longitude: center.lng,
+        latitude: center.lat,
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+      });
       const occupied: number[][] = [];
-      for (const marker of markers) {
-        const { x, y } = map.project(marker.getLngLat());
+      for (let i = 0; i < markers.length; i++) {
+        const marker = markers[i],
+          element = marker.getElement();
+        const point = map.project(marker.getLngLat());
+        const local = i < localLabels.length ? byName.get(localLabels[i][0]) : undefined;
+        const anchor = marker.getLngLat();
+        let altitude = local ? elevation(local) : 0;
+        if (!local && !latest.pack.bounds && !element.matches('.city,.sea')) {
+          let nearest = 0.11 ** 2;
+          for (const u of latest.pack.rows) {
+            const distance = ((u.anchor[0] - anchor.lng) * 0.8) ** 2 + (u.anchor[1] - anchor.lat) ** 2;
+            if (distance < nearest) {
+              nearest = distance;
+              altitude = elevation(u);
+            }
+          }
+        }
+        const lngLat = marker.getLngLat();
+        // Project the ground and top with the same perspective as the 3D layer.
+        // Apply their difference to the MapLibre marker's ground position.
+        const ground = viewport.project([lngLat.lng, lngLat.lat, 0]);
+        const top = viewport.project([lngLat.lng, lngLat.lat, altitude]);
+        const dx = top[0] - ground[0],
+          dy = top[1] - ground[1];
+        const x = point.x + dx,
+          y = point.y + dy;
         const visible = !occupied.some(([a, b]) => Math.abs(a - x) < 65 && Math.abs(b - y) < 24);
-        marker.getElement().style.visibility = visible ? 'visible' : 'hidden';
+        element.style.visibility = visible ? 'visible' : 'hidden';
+        const text = element.firstElementChild as HTMLElement | null;
+        if (text) text.style.transform = 'translate(' + dx + 'px,' + (dy - 2) + 'px)';
         if (visible) occupied.push([x, y]);
       }
     };
+    updateLabelsRef.current = updateLabels;
     map.on('move', (e) => {
       updateLabels();
       if ('synced' in e) return;
@@ -325,6 +402,9 @@ export function StudioMap(props: MapProps) {
     });
     map.once('load', () => {
       map.addControl(overlay);
+      map.once('idle', () => {
+        el.dataset.rendered = 'true';
+      });
       active.current = { map, overlay };
       const latest = state.current;
       if (latest.view.solid !== p.view.solid) map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
@@ -359,6 +439,7 @@ export function StudioMap(props: MapProps) {
     });
     const resize = new ResizeObserver(() => {
       map.resize();
+      updateLabels();
       map.jumpTo(camera(map, state.current.view.solid, state.current.pack.bounds));
     });
     resize.observe(el);
@@ -366,8 +447,11 @@ export function StudioMap(props: MapProps) {
       resize.disconnect();
       p.maps.delete(map);
       active.current = undefined;
+      updateLabelsRef.current = () => {};
+      refreshLabelsRef.current = () => {};
       markers.forEach((m) => m.remove());
       if (map.hasControl(overlay)) map.removeControl(overlay);
+      delete el.dataset.rendered;
       map.remove();
     };
   }, []);
@@ -384,8 +468,9 @@ export function StudioMap(props: MapProps) {
         <div className="rs-tooltip" style={{ left: tip.x, top: tip.y }}>
           {tip.u.county} · {tip.u.name}
           <br />
-          {fields[props.view.color][0]} <b>{signed(tip.u[props.view.color], props.view.color)}</b>{' '}
-          {fields[props.view.color][1]}
+          {fieldInfo(props.view.color, props.schema)[0]}{' '}
+          <b>{signed(tip.u[props.view.color], props.view.color)}</b>{' '}
+          {Number.isFinite(tip.u[props.view.color]) ? fieldInfo(props.view.color, props.schema)[1] : ''}
         </div>
       )}
       <div className="rs-tools">

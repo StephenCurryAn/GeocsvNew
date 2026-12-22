@@ -2,37 +2,25 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ConfigProvider, Drawer, Select, message } from 'antd';
 import {
   ArrowUpRight,
-  BookOpen,
   Boxes,
   Box,
   ChevronDown,
   ChevronUp,
   Columns2,
-  Database,
   Download,
   Eye,
   EyeOff,
-  FileStack,
-  GitBranch,
   Grid2X2,
   Info,
-  Layers,
   Map as MapIcon,
   Moon,
   PanelLeft,
   PanelRight,
-  Play,
-  RefreshCw,
   Route,
-  SlidersHorizontal,
-  Sparkles,
   Sun,
-  Table2,
-  Waypoints,
   X,
   Maximize,
   Minimize,
-  FolderInput,
   ChartNoAxesColumn,
   Plus,
   Crosshair,
@@ -42,6 +30,7 @@ import { useWorkbenchAppearance } from '../../layouts/WorkbenchTheme';
 import {
   axes,
   defaultView,
+  fieldInfo,
   fields,
   initial,
   metrics,
@@ -54,13 +43,11 @@ import {
   type View,
 } from './pivot';
 import { StudioMap } from './StudioMap';
-import { Assistant, Field, Matrix, PlanBar, Workflow } from './Panels';
+import { Field, Matrix, PlanBar, Workflow } from './Panels';
 import { Library, type Binding } from './Library';
 import './studio.css';
 import './session11.css';
 const FlowEditor = lazy(() => import('./flow/Workflow'));
-const flowMode =
-  new URLSearchParams(location.search).has('flow') || new URLSearchParams(location.search).has('copilot');
 const requested = new URLSearchParams(location.search).get('run');
 const atlas = new URLSearchParams(location.search).get('atlas');
 
@@ -73,8 +60,9 @@ type Run = {
   error?: string;
   runId?: string;
 };
-const savedKey = requested ? 'geocsv.findings.run.' + requested : 'geocsv.findings.weifang.v1';
 type Finding = {
+  branch?: string;
+  artifact?: string;
   plan: Plan;
   code: string;
   view: View;
@@ -101,14 +89,6 @@ const descriptions = [
 ];
 const tabs = ['交叉透视', '街镇明细', '分析流程'];
 const blank: Run = { status: 'idle', progress: 0 };
-function loadSaved(): Finding[] {
-  try {
-    const ar = JSON.parse(localStorage.getItem(savedKey) || '[]');
-    return Array.isArray(ar) ? ar : [];
-  } catch {
-    return [];
-  }
-}
 async function requestRun(start = false): Promise<Run> {
   const response = await fetch(
     '/api/research/' + (start ? 'run' : requested ? 'status?id=' + encodeURIComponent(requested) : 'status'),
@@ -188,7 +168,6 @@ export default function Studio() {
     return (
       <div className={'research rs-wait' + (dark ? ' dark' : '')}>
         <section>
-          <Layers />
           <h2>
             {run.binding?.title || '城市形态'} · {run.status === 'failed' ? '无法完成分析' : '载入分析'}
           </h2>
@@ -227,17 +206,22 @@ export default function Studio() {
 function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Promise<void> }) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [toast, holder] = message.useMessage();
+  const numeric = run.binding?.fields?.filter((f) => f.type === 'number') ?? [];
   const [plan, setPlan] = useState(initial),
-    [view, setView] = useState(defaultView);
+    [view, setView] = useState<View>(() =>
+      run.binding?.generic && numeric.length
+        ? { ...defaultView, color: numeric[0].key as View['color'], height: numeric[0].key as View['height'] }
+        : defaultView,
+    );
   const firstCode = seed.rows.find((u) => u.code === '370724113')?.code ?? seed.rows[0].code;
   const binding = run.binding;
   const title = binding?.title || '潍坊市',
     years = binding?.years || [2018, 2020, 2023];
-  const [editor, editFlow] = useState(flowMode);
-  const [draft, promptFlow] = useState('');
-  const [scope, setScope] = useState<string[]>();
-  const [viaStudio, via] = useState(false),
+  const [scope, setScope] = useState<string[]>(),
     [returnBranch, rememberBranch] = useState<string>();
+  const [evidenceKey, research] = useState(0),
+    [templates, launch] = useState(0);
+  const [restoreKey, refresh] = useState(0);
   const [immersive, expand] = useState(atlas !== null);
   const [code, track] = useState(firstCode),
     [active, highlight] = useState(false),
@@ -248,17 +232,17 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const [compare, split] = useState(false),
     [tab, setTab] = useState(0),
     [drawer, open] = useState('');
-  const [saved, save] = useState(loadSaved),
+  const [saved, save] = useState<Finding[]>([]),
     [snapshot, restore] = useState<Finding>();
   const [maps] = useState(() => new Set<GLMap>());
   const [search, query] = useState('');
   const [history, remember] = useState<Plan[]>([]);
   const dataset = useMemo(() => {
-    const next = snapshot?.rows ?? run.rows;
+    const next = run.rows;
     if (!next) return seed;
     const values = new Map(next.map((u) => [u.code, u]));
     return { ...seed, rows: seed.rows.map((u) => ({ ...u, ...values.get(u.code), anchor: u.anchor })) };
-  }, [seed, run.rows, snapshot]);
+  }, [seed, run.rows]);
   const pack = useMemo(() => {
     if (!scope) return dataset;
     const keep = new Set(scope);
@@ -269,7 +253,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     };
   }, [dataset, scope]);
   const rows = pack.rows,
-    focus = rows.find((u) => u.code === code)!;
+    focus = rows.find((u) => u.code === code) ?? rows[0];
   const data = useMemo(
     () => ({ 3: pivot(rows, { ...plan, k: 3 }), 4: pivot(rows, { ...plan, k: 4 }) }),
     [rows, plan],
@@ -277,7 +261,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const current = data[plan.k],
     cell = current.cell(focus);
   const selections = useMemo(() => {
-    const unit = rows.find((row) => row.code === code)!;
+    const unit = rows.find((row) => row.code === code) ?? rows[0];
     const selection = (k: 3 | 4) =>
       new Set(brush.length ? brush : active ? data[k].cell(unit).list.map((u) => u.code) : []);
     return { 3: selection(3), 4: selection(4) };
@@ -336,41 +320,73 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     }
     if (action === 'explain') open('口径与血缘');
   }
-  function store() {
-    const m = [...maps][0],
-      camera = m && {
-        center: m.getCenter().toArray(),
-        zoom: m.getZoom(),
-        pitch: m.getPitch(),
-        bearing: m.getBearing(),
-      };
-    const next = [
-      {
-        date: new Date().toLocaleString(),
-        run: runRef,
-        plan,
-        view,
-        rows,
-        code,
-        compare,
-        brush,
-        active,
-        camera,
-      },
-      ...saved,
-    ].slice(0, 20);
+  const flowId = run.rows && run.runId;
+  const endpoint = '/api/research/evidence/' + flowId + '/findings';
+  useEffect(() => {
+    if (!flowId) return;
+    let dead = false;
+    fetch(endpoint)
+      .then(async (r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((items: Array<Finding & { codes: string[] }>) => {
+        if (!dead)
+          save(
+            items.map((item) => ({
+              ...item,
+              rows: (run.rows ?? seed.rows).filter((u) => item.codes.includes(u.code)),
+            })),
+          );
+      })
+      .catch(() => {
+        if (!dead) void toast.error('读取发现失败');
+      });
+    return () => {
+      dead = true;
+    };
+  }, [endpoint, flowId, seed, toast, run.rows]);
+  async function store(p = plan, units = rows, focusCode = code, branch?: string, artifact?: string) {
+    if (!flowId || !units.length) return;
+    const m = [...maps][0];
+    const camera = m && {
+      center: m.getCenter().toArray(),
+      zoom: m.getZoom(),
+      pitch: m.getPitch(),
+      bearing: m.getBearing(),
+    };
+    const item = {
+      date: new Date().toLocaleString(),
+      run: runRef,
+      plan: p,
+      view,
+      code: units.some((u) => u.code === focusCode) ? focusCode : units[0].code,
+      compare,
+      brush,
+      active,
+      camera,
+      branch,
+      artifact,
+    };
     try {
-      localStorage.setItem(savedKey, JSON.stringify(next));
-      save(next);
-      void toast.success('已保存至场景应用 · 本机最近 20 条');
+      const r = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...item, codes: units.map((u) => u.code) }),
+      });
+      if (!r.ok) throw Error();
+      save((prev) => [{ ...item, rows: units }, ...prev].slice(0, 40));
+      void toast.success('发现已保存到场景应用');
     } catch {
-      void toast.error('浏览器存储不足，未保存');
+      void toast.error('保存失败，请检查研究服务');
     }
   }
   function reopen(f: Finding) {
     setScope(f.rows.length < seed.rows.length ? f.rows.map((u) => u.code) : undefined);
-    rememberBranch(undefined);
-    setPlan(f.plan);
+    rememberBranch(f.branch);
+    refresh((v) => v + 1);
+    if (!binding?.generic && !Object.values(f.plan).some((v) => String(v).startsWith('extra_')))
+      setPlan(f.plan);
     track(f.code);
     setView(f.view);
     split(f.compare);
@@ -382,12 +398,6 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     if (f.camera) window.setTimeout(() => maps.forEach((m) => m.jumpTo(f.camera!)), 420);
   }
   const list = brush.length ? rows.filter((u) => brush.includes(u.code)) : active ? cell.list : rows;
-  const showList = () => {
-    query('');
-    if (!brush.length) highlight(true);
-    setTab(1);
-    openB(true);
-  };
   function exportRows() {
     const lines = [
       ['街镇代码', '县区', '街镇', ...metrics.map((k) => fields[k].join(' / '))],
@@ -469,62 +479,165 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           ? '挂接结果'
           : '实算结果'
         : '指标快照';
-  const flowId = run.rows && run.runId;
-  function toggleFlow(on: boolean, assistant = false) {
-    if (on && !flowId) {
-      open('形态测度');
-      void toast.info('请先计算或挂接指标，再进入工作流');
-      return;
-    }
-    if (on && snapshot) {
-      restore(undefined);
-      rememberBranch(undefined);
-      setScope(undefined);
-    }
-    via(on);
-    editFlow(on);
+  const layers =
+    left && !immersive ? (
+      <aside className="rs-left rs-scroll">
+        <div className="rs-row rs-heading">
+          <span>场景图层</span>
+          <button className="rs-add" title="添加数据" onClick={() => open('数据集库')}>
+            <Plus />
+          </button>
+          <button title="收起图层" onClick={() => openL(false)}>
+            <PanelLeft />
+          </button>
+        </div>
+        <div className="rs-section">
+          {(
+            [
+              ['units', binding?.generic ? '统计单元' : '街镇形态', Boxes],
+              ['baseMap', '道路与行政边界', Route],
+              ['labels', '地理注记', MapIcon],
+            ] as const
+          ).map(([key, name, Icon]) => (
+            <button
+              className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
+              key={key}
+              onClick={() => draw({ [key]: !view[key] })}
+            >
+              <Icon />
+              {name}
+              {key === 'units' && <small>{rows.length}</small>}
+              {view[key] ? <Eye /> : <EyeOff />}
+            </button>
+          ))}
+          {pack.roads && (
+            <button
+              className="rs-layer"
+              title="按地面坐标叠加，建议切换到 2D 检查覆盖"
+              onClick={() => draw({ network: !view.network, ...(!view.network ? { solid: false } : {}) })}
+            >
+              <Route /> 导入道路 {view.network ? <Eye /> : <EyeOff />}
+            </button>
+          )}
+        </div>
+        <div className="rs-section">
+          <h3>视觉映射</h3>
+          <label>
+            高度字段
+            {binding?.generic ? (
+              <select
+                value={view.height}
+                aria-label="高度字段"
+                onChange={(e) => draw({ height: e.target.value as View['height'] })}
+              >
+                {numeric.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Field
+                label="高度字段"
+                value={view.height}
+                items={axes}
+                onChange={(height) => draw({ height })}
+              />
+            )}
+          </label>
+          <div className="rs-row">
+            <span title="高度按全市最大值归一化，仅用于指标比较，不代表实际建筑高度">高度倍率</span>
+            <b>{(view.lift / 100).toFixed(1)} ×</b>
+          </div>
+          <input
+            aria-label="高度倍率"
+            type="range"
+            min="0"
+            max="200"
+            step="10"
+            value={view.lift}
+            disabled={!view.solid}
+            onChange={(e) => draw({ lift: +e.target.value })}
+          />
+          <label>
+            颜色字段
+            {binding?.generic ? (
+              <select
+                value={view.color}
+                aria-label="颜色字段"
+                onChange={(e) => draw({ color: e.target.value as View['color'] })}
+              >
+                {numeric.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Field
+                label="颜色字段"
+                value={view.color}
+                items={metrics}
+                onChange={(color) => draw({ color })}
+              />
+            )}
+          </label>
+          <div className="rs-row">
+            <span>色带</span>
+            <button
+              className="rs-text"
+              onClick={() => draw({ palette: view.palette === 'sea' ? 'ember' : 'sea' })}
+            >
+              {view.palette === 'sea' ? '海蓝' : '暖橙'}
+            </button>
+          </div>
+          <div className="rs-palette">
+            {mapScale.colors.map((c) => (
+              <i key={c} style={{ background: c }} />
+            ))}
+          </div>
+          <div className="rs-ticks">
+            {view.color === 'shareChange'
+              ? ['下降', '0', '+1', '+2', '+4', '>4'].map((s) => <small key={s}>{s}</small>)
+              : mapScale.cuts.map((s, i) => <small key={i}>{s?.toFixed(2)}</small>)}
+          </div>
+          <small>
+            {fieldInfo(view.color, binding?.fields).filter(Boolean).join(' · ')}
+            {view.color === 'shareChange' ? '' : ' · 五分位'}
+          </small>
+        </div>
+        <div className="rs-section rs-links">
+          <h3>研究资源</h3>
+          <button onClick={() => open('数据集库')}>
+            数据集库 <small>导入与绑定</small>
+          </button>
+          <button onClick={() => open('形态测度')}>指标与模型</button>
+          <button
+            onClick={() => {
+              openR(true);
+              research((v) => v + 1);
+            }}
+          >
+            知识资料
+          </button>
+          <button onClick={info}>口径与血缘</button>
+        </div>
+        {!binding?.generic && (
+          <div className="rs-run">
+            <button className="rs-primary" disabled={running} onClick={() => open('形态测度')}>
+              {running ? progress : '运行形态测度'}
+            </button>
+            {running && <progress max={100} value={run.progress} />}
+            {run.error && <small role="alert">{run.error.slice(0, 120)}</small>}
+          </div>
+        )}
+      </aside>
+    ) : null;
+  const launchTemplates = () => {
     open('');
-    const url = new URL(location.href);
-    if (on) url.searchParams.set('flow', '');
-    else url.searchParams.delete('flow');
-    if (on && assistant) url.searchParams.set('copilot', '');
-    else url.searchParams.delete('copilot');
-    if (!on) promptFlow('');
-    window.history.replaceState(null, '', url);
-  }
-  if (editor && flowId)
-    return (
-      <Suspense fallback={<div className="rs-loading">正在载入流程画布…</div>}>
-        <FlowEditor
-          key={flowId}
-          draft={draft}
-          fromStudio={viaStudio}
-          preferred={returnBranch}
-          runId={flowId}
-          binding={binding}
-          pack={dataset}
-          title={title}
-          code={code}
-          plan={plan}
-          view={view}
-          close={() => toggleFlow(false)}
-          apply={(p, codes, focusCode, branchId) => {
-            rememberBranch(branchId);
-            setScope(codes.length === dataset.rows.length ? undefined : codes);
-            setPlan(p);
-            track(focusCode);
-            highlight(true);
-            frame([]);
-            split(false);
-            expand(false);
-            openB(true);
-            setTab(0);
-            query('');
-            toggleFlow(false);
-          }}
-        />
-      </Suspense>
-    );
+    expand(false);
+    launch((v) => v + 1);
+  };
   const quickFind = (
     <Select
       size="small"
@@ -556,7 +669,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
         },
       }}
     >
-      <div className={'research' + (dark ? ' dark' : '') + (immersive ? ' immersive' : '')}>
+      <div className={'research unified' + (dark ? ' dark' : '') + (immersive ? ' immersive' : '')}>
         {holder}
         <header className="rs-header">
           <div className="rs-brand">
@@ -575,18 +688,12 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             <button onClick={() => open('场景应用')}>场景应用</button>
           </nav>
           <div className="rs-title">
-            <MapIcon /> {title} · 城市形态{' '}
-            <small>
-              {years[0]} — {years[2]}
-            </small>
+            {title} <small>{!binding?.generic && years[0] + ' — ' + years[2]}</small>
           </div>
           <div className="rs-head-end">
-            <button className="rs-import" title="打开分析工作流" onClick={() => toggleFlow(true)}>
-              <Waypoints />
-              工作流
-            </button>
+            {' '}
             <button className="rs-import" onClick={() => open('数据集库')}>
-              <FolderInput /> 导入数据
+              导入数据
             </button>
             <span className="rs-state">
               <i />
@@ -607,461 +714,332 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           </div>
         </header>
         <div className="rs-body">
-          {left && !immersive && (
-            <aside className="rs-left rs-scroll">
-              <div className="rs-row rs-heading">
-                <span>
-                  <Layers /> 场景图层
-                </span>
-                <button className="rs-add" title="添加数据" onClick={() => open('数据集库')}>
-                  <Plus />
-                </button>
-                <button title="收起图层" onClick={() => openL(false)}>
-                  <PanelLeft />
-                </button>
-              </div>
-              <div className="rs-section">
-                {(
-                  [
-                    ['units', '街镇形态', Boxes],
-                    ['baseMap', '道路与行政边界', Route],
-                    ['labels', '地理注记', MapIcon],
-                  ] as const
-                ).map(([key, name, Icon]) => (
-                  <button
-                    className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
-                    key={key}
-                    onClick={() => draw({ [key]: !view[key] })}
-                  >
-                    <Icon />
-                    {name}
-                    {key === 'units' && <small>{rows.length}</small>}
-                    {view[key] ? <Eye /> : <EyeOff />}
-                  </button>
-                ))}
-                {pack.roads && (
-                  <button
-                    className="rs-layer"
-                    title="按地面坐标叠加，建议切换到 2D 检查覆盖"
-                    onClick={() =>
-                      draw({ network: !view.network, ...(!view.network ? { solid: false } : {}) })
-                    }
-                  >
-                    <Route /> 导入道路 {view.network ? <Eye /> : <EyeOff />}
-                  </button>
-                )}
-              </div>
-              <div className="rs-section">
-                <h3>
-                  <SlidersHorizontal /> 视觉映射
-                </h3>
-                <label>
-                  高度字段
-                  <Field
-                    label="高度字段"
-                    value={view.height}
-                    items={axes}
-                    onChange={(height) => draw({ height })}
-                  />
-                </label>
-                <div className="rs-row">
-                  <span title="高度按全市最大值归一化，仅用于指标比较，不代表实际建筑高度">高度倍率</span>
-                  <b>{(view.lift / 100).toFixed(1)} ×</b>
-                </div>
-                <input
-                  aria-label="高度倍率"
-                  type="range"
-                  min="0"
-                  max="200"
-                  step="10"
-                  value={view.lift}
-                  disabled={!view.solid}
-                  onChange={(e) => draw({ lift: +e.target.value })}
-                />
-                <label>
-                  颜色字段
-                  <Field
-                    label="颜色字段"
-                    value={view.color}
-                    items={metrics}
-                    onChange={(color) => draw({ color })}
-                  />
-                </label>
-                <div className="rs-row">
-                  <span>色带</span>
-                  <button
-                    className="rs-text"
-                    onClick={() => draw({ palette: view.palette === 'sea' ? 'ember' : 'sea' })}
-                  >
-                    {view.palette === 'sea' ? '海蓝' : '暖橙'} <RefreshCw />
-                  </button>
-                </div>
-                <div className="rs-palette">
-                  {mapScale.colors.map((c) => (
-                    <i key={c} style={{ background: c }} />
-                  ))}
-                </div>
-                <div className="rs-ticks">
-                  {view.color === 'shareChange'
-                    ? ['下降', '0', '+1', '+2', '+4', '>4'].map((s) => <small key={s}>{s}</small>)
-                    : mapScale.cuts.map((s, i) => <small key={i}>{s.toFixed(2)}</small>)}
-                </div>
-                <small>
-                  {fields[view.color].join(' · ')}
-                  {view.color === 'shareChange' ? '' : ' · 五分位'}
-                </small>
-              </div>
-              <div className="rs-section rs-links">
-                <h3>研究资源</h3>
-                <button onClick={() => open('数据集库')}>
-                  <Database /> 数据集库 <small>导入与绑定</small>
-                </button>
-                <button onClick={() => open('形态测度')}>
-                  <Boxes /> 指标与模型 <small>06</small>
-                </button>
-                <button onClick={() => open('知识资料')}>
-                  <BookOpen /> 知识资料
-                </button>
-                <button onClick={info}>
-                  <GitBranch /> 口径与血缘
-                </button>
-              </div>
-              <div className="rs-run">
-                <button className="rs-primary" disabled={running} onClick={() => open('形态测度')}>
-                  <Play />
-                  {running ? progress : '运行形态测度'}
-                </button>
-                {running && <progress max={100} value={run.progress} />}
-                {run.error && <small role="alert">{run.error.slice(0, 120)}</small>}
-              </div>
-            </aside>
+          {flowId && (
+            <Suspense fallback={<span>载入研究空间…</span>}>
+              <FlowEditor
+                suspended={immersive}
+                key={flowId + restoreKey}
+                draft=""
+                fromStudio={!!snapshot}
+                preferred={returnBranch}
+                runId={flowId}
+                binding={binding}
+                pack={dataset}
+                title={title}
+                code={code}
+                plan={plan}
+                view={view}
+                layers={layers}
+                maps={maps}
+                right={right}
+                evidenceKey={evidenceKey}
+                templatesKey={templates}
+                onSave={store}
+                drawView={draw}
+                onTrack={track}
+                preferredArtifact={snapshot?.artifact}
+              />
+            </Suspense>
           )}
-          <main className="rs-center">
-            <div className="rs-canvas">
-              <div className="rs-mapbar">
-                {quickFind}
-                <div className="rs-seg">
-                  <button className={!view.solid ? 'on' : ''} onClick={() => draw({ solid: false })}>
-                    2D
-                  </button>
-                  <button className={view.solid ? 'on' : ''} onClick={() => draw({ solid: true })}>
-                    <Box /> 3D
-                  </button>
-                  <button
-                    className={compare ? 'on' : ''}
-                    onClick={() => {
-                      split(!compare);
-                      if (!compare) {
-                        frame([]);
-                        highlight(true);
-                      }
-                    }}
-                  >
-                    <Columns2 /> 双屏
-                  </button>
-                </div>
-              </div>
-              {scope && (
-                <button
-                  className="wf-scope-clear"
-                  style={{
-                    position: 'absolute',
-                    left: '1rem',
-                    top: 63,
-                    zIndex: 3,
-                    background: 'var(--panel)',
-                    padding: '6px 10px',
-                  }}
-                  onClick={() => {
-                    rememberBranch(undefined);
-                    setScope(undefined);
-                    reset();
-                  }}
-                >
-                  分支样本 {scope.length} / {dataset.rows.length} · 恢复全部 <X />
-                </button>
-              )}
-              {((compare ? [3, 4] : [plan.k]) as (3 | 4)[]).map((k, i) => (
-                <StudioMap
-                  key={i}
-                  pack={mapPack}
-                  view={display}
-                  dark={dark}
-                  maps={maps}
-                  focus={point}
-                  selected={selections[k]}
-                  label={
-                    compare
-                      ? (k === 3 ? '三分位' : '四分位') +
-                        ' · ' +
-                        (brush.length
-                          ? '框选 ' + brush.length
-                          : active
-                            ? data[k].cell(focus).list.length
-                            : rows.length) +
-                        ' 个街镇'
-                      : undefined
-                  }
-                  onPick={onPick}
-                  onBrush={onBrush}
-                />
-              ))}
-              {immersive && !compare && (
-                <aside className="rs-ranking">
-                  <h3>
-                    <ChartNoAxesColumn />
-                    {time >= 0 ? years[time] + ' ' : ''}
-                    {fields[metric][0]}
-                  </h3>
-                  <p>
-                    {title} · {rows.length} 个单元 · {fields[metric][1]}
-                  </p>
-                  {[...mapPack.rows]
-                    .sort((a, b) => b[metric] - a[metric])
-                    .slice(0, 8)
-                    .map((u, i) => (
+          {(!flowId || immersive) && (
+            <>
+              {layers}
+              <main className="rs-center">
+                <div className="rs-canvas">
+                  <div className="rs-mapbar">
+                    {quickFind}
+                    <div className="rs-seg">
+                      <button className={!view.solid ? 'on' : ''} onClick={() => draw({ solid: false })}>
+                        2D
+                      </button>
+                      <button className={view.solid ? 'on' : ''} onClick={() => draw({ solid: true })}>
+                        <Box /> 3D
+                      </button>
                       <button
-                        key={u.code}
-                        className={point === u ? 'leader' : ''}
+                        className={compare ? 'on' : ''}
                         onClick={() => {
-                          track(u.code);
-                          reset();
+                          split(!compare);
+                          if (!compare) {
+                            frame([]);
+                            highlight(true);
+                          }
                         }}
                       >
-                        <small>{String(i + 1).padStart(2, '0')}</small>
-                        {u.name}
-                        <b>{signed(u[metric], metric)}</b>
-                        <i
-                          style={{
-                            width:
-                              (Math.abs(u[metric]) /
-                                Math.max(0.0001, ...mapPack.rows.map((v) => Math.abs(v[metric])))) *
-                                100 +
-                              '%',
-                            background: mapScale.hex(u),
-                          }}
-                        />
+                        <Columns2 /> 双屏
                       </button>
-                    ))}
-                  <button onClick={() => expand(false)}>
-                    返回交叉透视 <Grid2X2 />
-                  </button>
-                </aside>
-              )}
-              {immersive && !compare && (
-                <div className="rs-time">
-                  {available && (
-                    <div className="rs-seg">
-                      <button className={time < 0 ? 'on' : ''} onClick={() => setPeriod(-1)}>
-                        当前映射
+                    </div>
+                  </div>
+                  {scope && (
+                    <button
+                      className="wf-scope-clear"
+                      style={{
+                        position: 'absolute',
+                        left: '1rem',
+                        top: 63,
+                        zIndex: 3,
+                        background: 'var(--panel)',
+                        padding: '6px 10px',
+                      }}
+                      onClick={() => {
+                        rememberBranch(undefined);
+                        setScope(undefined);
+                        reset();
+                      }}
+                    >
+                      分支样本 {scope.length} / {dataset.rows.length} · 恢复全部 <X />
+                    </button>
+                  )}
+                  {((compare ? [3, 4] : [plan.k]) as (3 | 4)[]).map((k, i) => (
+                    <StudioMap
+                      key={i}
+                      pack={mapPack}
+                      view={display}
+                      dark={dark}
+                      maps={maps}
+                      focus={point}
+                      selected={selections[k]}
+                      label={
+                        compare
+                          ? (k === 3 ? '三分位' : '四分位') +
+                            ' · ' +
+                            (brush.length
+                              ? '框选 ' + brush.length
+                              : active
+                                ? data[k].cell(focus).list.length
+                                : rows.length) +
+                            ' 个街镇'
+                          : undefined
+                      }
+                      onPick={onPick}
+                      onBrush={onBrush}
+                    />
+                  ))}
+                  {immersive && !compare && (
+                    <aside className="rs-ranking">
+                      <h3>
+                        <ChartNoAxesColumn />
+                        {time >= 0 ? years[time] + ' ' : ''}
+                        {fields[metric][0]}
+                      </h3>
+                      <p>
+                        {title} · {rows.length} 个单元 · {fields[metric][1]}
+                      </p>
+                      {[...mapPack.rows]
+                        .sort((a, b) => b[metric] - a[metric])
+                        .slice(0, 8)
+                        .map((u, i) => (
+                          <button
+                            key={u.code}
+                            className={point === u ? 'leader' : ''}
+                            onClick={() => {
+                              track(u.code);
+                              reset();
+                            }}
+                          >
+                            <small>{String(i + 1).padStart(2, '0')}</small>
+                            {u.name}
+                            <b>{signed(u[metric], metric)}</b>
+                            <i
+                              style={{
+                                width:
+                                  (Math.abs(u[metric]) /
+                                    Math.max(0.0001, ...mapPack.rows.map((v) => Math.abs(v[metric])))) *
+                                    100 +
+                                  '%',
+                                background: mapScale.hex(u),
+                              }}
+                            />
+                          </button>
+                        ))}
+                      <button onClick={() => expand(false)}>
+                        返回交叉透视 <Grid2X2 />
                       </button>
-                      {years.map((y, i) => (
+                    </aside>
+                  )}
+                  {immersive && !compare && (
+                    <div className="rs-time">
+                      {available && (
+                        <div className="rs-seg">
+                          <button className={time < 0 ? 'on' : ''} onClick={() => setPeriod(-1)}>
+                            当前映射
+                          </button>
+                          {years.map((y, i) => (
+                            <button
+                              key={i}
+                              className={time === i ? 'on' : ''}
+                              onClick={() => {
+                                setPeriod(i);
+                                reset();
+                              }}
+                            >
+                              {y} <b>{focus.series![i].toFixed(1)}%</b>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="rs-row">
+                        <small>
+                          {fields[metric][0]} · {fields[metric][1]}
+                        </small>
+                        <small>高度 · {fields[display.height][0]}</small>
+                      </div>
+                      <div className="rs-palette">
+                        {mapScale.colors.map((c) => (
+                          <i key={c} style={{ background: c }} />
+                        ))}
+                      </div>
+                      <div className="rs-ticks">
+                        {(metric === 'shareChange'
+                          ? ['下降', '0', '+1', '+2', '+4', '>4']
+                          : mapScale.cuts.map((v) => v.toFixed(1))
+                        ).map((s, i) => (
+                          <small key={i}>{s}</small>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="rs-readout">
+                    <Crosshair />
+                    <strong>{focus.name}</strong>
+                    <span>
+                      {time >= 0 ? years[time] + ' ' : ''}
+                      {fields[metric][0]}
+                    </span>
+                    <b>{signed(point[metric], metric)}</b>
+                    {fields[metric][1]}
+                    {(active || brush.length > 0) && (
+                      <button title="恢复全市" onClick={reset}>
+                        <X />
+                      </button>
+                    )}
+                  </div>
+                  <div className="rs-credit">© OpenStreetMap contributors · DataV.GeoAtlas · 研究参考面</div>
+                </div>
+                <section className={'rs-dock' + (bottom ? '' : ' closed')}>
+                  <div className="rs-row rs-tabbar">
+                    <div>
+                      {tabs.map((t, i) => (
                         <button
-                          key={i}
-                          className={time === i ? 'on' : ''}
+                          key={t}
+                          className={tab === i ? 'active' : ''}
                           onClick={() => {
-                            setPeriod(i);
-                            reset();
+                            setTab(i);
+                            openB(true);
                           }}
                         >
-                          {y} <b>{focus.series![i].toFixed(1)}%</b>
+                          {t}
                         </button>
                       ))}
                     </div>
-                  )}
-                  <div className="rs-row">
-                    <small>
-                      {fields[metric][0]} · {fields[metric][1]}
-                    </small>
-                    <small>高度 · {fields[display.height][0]}</small>
-                  </div>
-                  <div className="rs-palette">
-                    {mapScale.colors.map((c) => (
-                      <i key={c} style={{ background: c }} />
-                    ))}
-                  </div>
-                  <div className="rs-ticks">
-                    {(metric === 'shareChange'
-                      ? ['下降', '0', '+1', '+2', '+4', '>4']
-                      : mapScale.cuts.map((v) => v.toFixed(1))
-                    ).map((s, i) => (
-                      <small key={i}>{s}</small>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="rs-readout">
-                <Crosshair />
-                <strong>{focus.name}</strong>
-                <span>
-                  {time >= 0 ? years[time] + ' ' : ''}
-                  {fields[metric][0]}
-                </span>
-                <b>{signed(point[metric], metric)}</b>
-                {fields[metric][1]}
-                {(active || brush.length > 0) && (
-                  <button title="恢复全市" onClick={reset}>
-                    <X />
-                  </button>
-                )}
-              </div>
-              <div className="rs-credit">© OpenStreetMap contributors · DataV.GeoAtlas · 研究参考面</div>
-            </div>
-            <section className={'rs-dock' + (bottom ? '' : ' closed')}>
-              <div className="rs-row rs-tabbar">
-                <div>
-                  {tabs.map((t, i) => (
-                    <button
-                      key={t}
-                      className={tab === i ? 'active' : ''}
-                      onClick={() => {
-                        setTab(i);
-                        openB(true);
-                      }}
-                    >
-                      {i === 0 ? <Grid2X2 /> : i === 1 ? <Table2 /> : <Waypoints />}
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                <div>
-                  {tab === 0 && planControls}
-                  {tab === 1 && (
-                    <button onClick={exportRows}>
-                      <Download /> CSV
-                    </button>
-                  )}
-                  <button title="口径与血缘" onClick={info}>
-                    <Info />
-                  </button>
-                  <button title="折叠或展开下方工作区" onClick={() => openB(!bottom)}>
-                    {bottom ? <ChevronDown /> : <ChevronUp />}
-                  </button>
-                </div>
-              </div>
-              {bottom && (
-                <div className="rs-scroll rs-bottom">
-                  {tab === 0 && (
-                    <>
-                      <PlanBar plan={plan} set={apply} />
-                      <Matrix data={current} plan={plan} selected={cell.id} pick={onPick} />
-                    </>
-                  )}
-                  {tab === 1 && (
-                    <>
-                      <div className="rs-line">
-                        <input
-                          placeholder={'搜索 ' + list.length + ' 个街镇'}
-                          aria-label="过滤明细"
-                          value={search}
-                          onChange={(e) => query(e.target.value)}
-                        />
-                        <button
-                          onClick={() => {
-                            reset();
-                            query('');
-                          }}
-                        >
-                          恢复全市
+                    <div>
+                      {tab === 0 && planControls}
+                      {tab === 1 && (
+                        <button onClick={exportRows}>
+                          <Download /> CSV
                         </button>
-                      </div>
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>县区</th>
-                            <th>街镇</th>
-                            {metrics.map((m) => (
-                              <th key={m}>
-                                {fields[m][0]}
-                                <br />
-                                {fields[m][1]}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {list
-                            .filter((u) => (u.name + u.county).includes(search))
-                            .map((u) => (
-                              <tr key={u.code} onClick={() => onPick(u)}>
-                                <td>{u.county}</td>
-                                <td>{u.name}</td>
+                      )}
+                      <button title="口径与血缘" onClick={info}>
+                        <Info />
+                      </button>
+                      <button title="折叠或展开下方工作区" onClick={() => openB(!bottom)}>
+                        {bottom ? <ChevronDown /> : <ChevronUp />}
+                      </button>
+                    </div>
+                  </div>
+                  {bottom && (
+                    <div className="rs-scroll rs-bottom">
+                      {tab === 0 && (
+                        <>
+                          <PlanBar plan={plan} set={apply} />
+                          <Matrix data={current} plan={plan} selected={cell.id} pick={onPick} />
+                        </>
+                      )}
+                      {tab === 1 && (
+                        <>
+                          <div className="rs-line">
+                            <input
+                              placeholder={'搜索 ' + list.length + ' 个街镇'}
+                              aria-label="过滤明细"
+                              value={search}
+                              onChange={(e) => query(e.target.value)}
+                            />
+                            <button
+                              onClick={() => {
+                                reset();
+                                query('');
+                              }}
+                            >
+                              恢复全市
+                            </button>
+                          </div>
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>县区</th>
+                                <th>街镇</th>
                                 {metrics.map((m) => (
-                                  <td key={m}>{u[m].toFixed(3)}</td>
+                                  <th key={m}>
+                                    {fields[m][0]}
+                                    <br />
+                                    {fields[m][1]}
+                                  </th>
                                 ))}
                               </tr>
-                            ))}
-                        </tbody>
-                      </table>
-                    </>
+                            </thead>
+                            <tbody>
+                              {list
+                                .filter((u) => (u.name + u.county).includes(search))
+                                .map((u) => (
+                                  <tr key={u.code} onClick={() => onPick(u)}>
+                                    <td>{u.county}</td>
+                                    <td>{u.name}</td>
+                                    {metrics.map((m) => (
+                                      <td key={m}>{u[m]?.toFixed(3)}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                        </>
+                      )}
+                      {tab === 2 && (
+                        <>
+                          <button className="rs-text" style={{ margin: 4 }} onClick={() => launchTemplates()}>
+                            打开流程画布 · 单步重算与分支对比 <ArrowUpRight />
+                          </button>
+                          <Workflow
+                            running={running}
+                            archive={!!run.rows}
+                            open={(name) =>
+                              name === '保存发现'
+                                ? store()
+                                : name === '交叉透视'
+                                  ? setTab(0)
+                                  : name === '口径检查'
+                                    ? info()
+                                    : open(name)
+                            }
+                          />
+                          <div className="rs-line">参数历史 · 上游形态指标保持不变</div>
+                          {history.map((p, i) => (
+                            <button
+                              className="rs-suggest"
+                              key={i}
+                              onClick={() => {
+                                apply(p);
+                                setTab(0);
+                              }}
+                            >
+                              {p.k} 分位 · {fields[p.metric][0]} · {p.stat === 'mean' ? '均值' : '中位数'}
+                            </button>
+                          ))}
+                        </>
+                      )}
+                    </div>
                   )}
-                  {tab === 2 && (
-                    <>
-                      <button className="rs-text" style={{ margin: 4 }} onClick={() => toggleFlow(true)}>
-                        <Waypoints />
-                        打开流程画布 · 单步重算与分支对比 <ArrowUpRight />
-                      </button>
-                      <Workflow
-                        running={running}
-                        archive={!!run.rows}
-                        open={(name) =>
-                          name === '保存发现'
-                            ? store()
-                            : name === '交叉透视'
-                              ? setTab(0)
-                              : name === '口径检查'
-                                ? info()
-                                : open(name)
-                        }
-                      />
-                      <div className="rs-line">
-                        <GitBranch /> 参数历史 · 上游形态指标保持不变
-                      </div>
-                      {history.map((p, i) => (
-                        <button
-                          className="rs-suggest"
-                          key={i}
-                          onClick={() => {
-                            apply(p);
-                            setTab(0);
-                          }}
-                        >
-                          {p.k} 分位 · {fields[p.metric][0]} · {p.stat === 'mean' ? '均值' : '中位数'}
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
-            </section>
-          </main>
-          {right && !immersive && (
-            <aside className="rs-right">
-              <div className="rs-row rs-heading">
-                <span>
-                  <Sparkles /> 研究助手
-                </span>
-                <button onClick={() => openR(false)} title="收起助手">
-                  <PanelRight />
-                </button>
-              </div>
-              <Assistant
-                workflow={(text) => {
-                  promptFlow(text);
-                  toggleFlow(true, true);
-                }}
-                focus={focus}
-                plan={plan}
-                data={data}
-                selected={active}
-                apply={apply}
-                save={store}
-                info={info}
-                clear={reset}
-                brush={rows.filter((r) => brush.includes(r.code))}
-                showList={showList}
-              />
-            </aside>
+                </section>
+              </main>
+            </>
           )}
         </div>
         {drawer === '数据集库' && <Library initial={binding} close={() => open('')} />}
@@ -1075,22 +1053,29 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           {drawer === '开始' && (
             <>
               <h3>城市形态与建成空间演变</h3>
-              <p>潍坊市 · 122 街镇 · 2018 至 2023 年</p>
+              <p>
+                {title} · {seed.rows.length} 个单元
+              </p>
               <a href="?studio">打开默认分析</a>
               <button onClick={() => open('数据集库')}>选择数据与绑定角色</button>
-              <button onClick={() => toggleFlow(true)}>分析工作流与模板</button>
+              <button onClick={() => launchTemplates()}>分析工作流与模板</button>
               <a href="./">进入原始数据与通用分析工作台 ↗</a>
             </>
           )}
           {drawer === '场景应用' && (
             <>
-              <h3>本机保存的发现</h3>
-              <p>选择一条恢复视图、选区和当时的指标快照。仅在当前浏览器保存。</p>
-              {!saved.length && <p>尚未保存发现。可在研究助手中保存当前分析。</p>}
+              <h3>已保存的发现</h3>
+              <p>当前数据版本 · 最近 40 条</p>
+              {!saved.length && <p>尚未保存发现。</p>}
               {saved.map((s, i) => (
-                <button key={i} onClick={() => reopen(s)}>
-                  <FileStack size={16} /> {s.rows.find((u) => u.code === s.code)?.name} · {s.plan.k} 分位 ·{' '}
-                  {s.date}
+                <button
+                  key={i}
+                  onClick={() => {
+                    expand(false);
+                    reopen(s);
+                  }}
+                >
+                  {s.rows.find((u) => u.code === s.code)?.name} · {s.plan.k} 分位 · {s.date}
                 </button>
               ))}
               <button onClick={home}>返回最新分析</button>
@@ -1110,7 +1095,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                   ))
                 : descriptions.map((name, i) => (
                     <div className="rs-asset" key={name}>
-                      <Layers size={15} /> {name}
+                      {name}
                       <small>
                         {
                           [
@@ -1123,7 +1108,6 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                     </div>
                   ))}
               <button disabled={running} onClick={calculate}>
-                <Play size={15} />
                 {running ? progress : binding ? '重新绑定输入' : '载入数据并重算六项指标'}
               </button>
               <p>

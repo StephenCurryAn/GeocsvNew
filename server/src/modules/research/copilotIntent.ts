@@ -1,11 +1,12 @@
 import { getLLMClient, isLLMConfigured } from '../../integrations/llm/client';
-import { metrics, type Metric, type Axis } from './flowEngine';
+import { type Metric, type Axis } from './flowEngine';
+import { availableFields, type DataField } from './fieldSchema';
 import { semanticIntent } from './copilotSemantic';
 
 export type Intent = {
   action: 'branch' | 'compare' | 'explain' | 'top';
   patch?: { k?: 3 | 4; stat?: 'mean' | 'median'; row?: Axis; col?: Axis; metric?: Metric };
-  filter?: { field: Metric; op: 'gt' | 'gte' | 'lt' | 'lte'; value: number };
+  filter?: { field: Metric; op: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq'; value: number | string };
   clearFilters?: boolean;
   min?: number;
   base?: string;
@@ -15,14 +16,12 @@ export type Current = { k: 3 | 4; stat: 'mean' | 'median'; row: Axis; col: Axis;
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const member = (v: unknown, list: readonly string[]) => typeof v === 'string' && list.includes(v);
-const axis = (v: unknown) =>
-  member(
-    v,
-    metrics.filter((m) => m !== 'shareChange'),
-  );
 const keys = (v: Record<string, unknown>, allowed: string[]) =>
   Object.keys(v).every((k) => allowed.includes(k));
-export function validIntent(v: unknown): v is Intent {
+export function validIntent(v: unknown, extra?: DataField[]): v is Intent {
+  const schema = availableFields(extra);
+  const exists = (key: unknown, number = false) =>
+    schema.some((f) => f.key === key && (!number || f.type === 'number'));
   if (
     !record(v) ||
     !keys(v, ['action', 'patch', 'filter', 'clearFilters', 'min', 'base', 'other']) ||
@@ -37,9 +36,9 @@ export function validIntent(v: unknown): v is Intent {
       !keys(p, ['k', 'stat', 'row', 'col', 'metric']) ||
       (p.k !== undefined && p.k !== 3 && p.k !== 4) ||
       (p.stat !== undefined && !member(p.stat, ['mean', 'median'])) ||
-      (p.row !== undefined && !axis(p.row)) ||
-      (p.col !== undefined && !axis(p.col)) ||
-      (p.metric !== undefined && !member(p.metric, metrics)) ||
+      (p.row !== undefined && !exists(p.row)) ||
+      (p.col !== undefined && !exists(p.col)) ||
+      (p.metric !== undefined && !exists(p.metric, true)) ||
       (p.row && p.row === p.col)
     )
       return false;
@@ -49,10 +48,11 @@ export function validIntent(v: unknown): v is Intent {
     if (
       !record(f) ||
       !keys(f, ['field', 'op', 'value']) ||
-      !member(f.field, metrics) ||
-      !member(f.op, ['gt', 'gte', 'lt', 'lte']) ||
-      typeof f.value !== 'number' ||
-      !Number.isFinite(f.value)
+      !exists(f.field) ||
+      !member(f.op, ['gt', 'gte', 'lt', 'lte', 'eq', 'neq']) ||
+      (schema.find((s) => s.key === f.field)?.type === 'category'
+        ? !['eq', 'neq'].includes(String(f.op)) || typeof f.value !== 'string' || f.value.length > 500
+        : typeof f.value !== 'number' || !Number.isFinite(f.value))
     )
       return false;
   }
@@ -75,8 +75,7 @@ const fields: [RegExp, Metric][] = [
   [/建成占比|基期占比|base/i, 'base'],
 ];
 const fieldOf = (s: string) => fields.find(([r]) => r.test(s))?.[1];
-const unsupported =
-  /人口|经济|GDP|因果|预测|回归|征地|年份|年度|201\d|202\d|SQL|脚本|代码|密钥|下载|删除数据|相关系数/i;
+const unsupported = /因果|预测|SQL|脚本|代码|密钥|删除数据/i;
 const fail = (): never => {
   throw Error('无法确定完整意图，请明确分组、统计方式、筛选条件或要比较的分支');
 };
@@ -84,6 +83,7 @@ const fail = (): never => {
 export function ruleIntent(question: string): Intent | null {
   const q = question
     .trim()
+    .replace(/^(?:不要|除了)(?=(?:无路网|没有路网|路网(?:密度)?(?:为零|低于|高于|为0)))/, '排除')
     .replace(/[？?。！!]$/, '')
     .replace(/(?:公里[／/]平方公里|km[／/]km(?:²|2|\^2))/gi, '')
     .replace(/(?:为零的路网|路网密度(?:是|为|等于)零|路网密度(?:为|等于|是)0)/g, '无路网')
@@ -103,7 +103,7 @@ export function ruleIntent(question: string): Intent | null {
   )
     return fail();
   if (
-    /(?:五|六|七|八|九|十|[5-9])(?:分位|等分|档|组)|方差|众数|最大值|标准差|总和|汇总求和|随机|分层抽样|显著性|夜光|房价|人均|水体|农田|耕地|森林|收入|学校|医院/.test(
+    /(?:五|六|七|八|九|十|[5-9])(?:分位|等分|档|组)|方差|众数|最大值|标准差|总和|汇总求和|随机|分层抽样|显著性/.test(
       q,
     )
   )
@@ -199,19 +199,93 @@ export function ruleIntent(question: string): Intent | null {
   return null;
 }
 
+export function dynamicIntent(q: string, schema: DataField[]): Intent | null {
+  if (/SQL|脚本|密钥|删除|预测|因果|或者|并且|同时/.test(q)) return null;
+  if (/不能|别用|除了/.test(q)) return null;
+  const matched = schema.filter((f) => q.includes(f.label) || q.includes(f.key));
+  if (
+    !matched.length &&
+    /^(?:改成|换成|改用|用)?(?:三分位|四分位|中位数|均值|平均值)(?:，比较同组成员)?[。？]?$/.test(q.trim())
+  )
+    return ruleIntent(q);
+  if (!matched.length && /^(?:对比|比较|解释|最高组|定位最高组)/.test(q)) {
+    const intent = ruleIntent(q);
+    return intent && intent.action !== 'branch' ? intent : null;
+  }
+  if (!matched.length && /^(?:取消筛选，恢复全部样本|恢复全部样本)$/.test(q))
+    return { action: 'branch', clearFilters: true };
+  if (matched.length !== 1) return null;
+  const f = matched[0];
+  const op = q.match(
+    /(不低于|不高于|大于等于|小于等于|不等于|高于|低于|大于|小于|等于|≥|≤|>|<|=)\s*(-?\d+(?:\.\d+)?|[^，,。？?\s]+)/,
+  );
+  if (op) {
+    if (f.type === 'number' && !Number.isFinite(Number(op[2]))) return null;
+    if (
+      /且|并且|或者|同时/.test(q) ||
+      /[<>≥≤]|高于|低于|大于|小于/.test(q.slice((op.index ?? 0) + op[0].length))
+    )
+      return null;
+    const ops: Record<string, NonNullable<Intent['filter']>['op']> = {
+      不低于: 'gte',
+      不高于: 'lte',
+      大于等于: 'gte',
+      小于等于: 'lte',
+      高于: 'gt',
+      低于: 'lt',
+      大于: 'gt',
+      小于: 'lt',
+      等于: 'eq',
+      不等于: 'neq',
+      '≥': 'gte',
+      '≤': 'lte',
+      '>': 'gt',
+      '<': 'lt',
+      '=': 'eq',
+    };
+    let operator = ops[op[1]];
+    if (/不要|排除|去掉|剔除|过滤掉/.test(q)) {
+      const inverse = { gt: 'lte', gte: 'lt', lt: 'gte', lte: 'gt', eq: 'neq', neq: 'eq' } as const;
+      operator = inverse[operator];
+    }
+    const value = f.type === 'number' ? Number(op[2]) : op[2];
+    const intent: Intent = { action: 'branch', filter: { field: f.key, op: operator, value } };
+    if (/中位数|均值/.test(q)) intent.patch = { stat: q.includes('中位数') ? 'median' : 'mean' };
+    return validIntent(intent, schema) ? intent : null;
+  }
+  if (f.type === 'number' && /统计|指标|均值|中位数/.test(q))
+    return {
+      action: 'branch',
+      patch: {
+        metric: f.key,
+        ...(q.includes('中位数')
+          ? { stat: 'median' as const }
+          : q.includes('均值')
+            ? { stat: 'mean' as const }
+            : {}),
+      },
+    };
+  return null;
+}
+
 export async function planIntent(
   question: string,
   current: Current,
   mode: 'auto' | 'local' | 'model',
+  extra?: DataField[],
 ): Promise<{ intent: Intent; source: 'rules' | 'semantic' | 'model' }> {
   if (typeof question !== 'string' || !question.trim() || question.length > 500) throw Error('问题长度无效');
-  if (unsupported.test(question)) throw Error('当前工作流不支持该指标、年份或因果分析');
+  if (!extra?.length && unsupported.test(question)) throw Error('当前工作流不支持该指标、年份或因果分析');
   if (mode !== 'model') {
-    const local = ruleIntent(question);
-    if (local) return { intent: local, source: 'rules' };
-    const semantic = await semanticIntent(question);
-    if (semantic) return { intent: semantic, source: 'semantic' };
-    if (mode === 'local') return fail();
+    try {
+      const local = extra?.length ? dynamicIntent(question, extra) : ruleIntent(question);
+      if (local) return { intent: local, source: 'rules' };
+      const semantic = extra?.length ? null : await semanticIntent(question);
+      if (semantic) return { intent: semantic, source: 'semantic' };
+      if (mode === 'local') return fail();
+    } catch (error) {
+      if (mode === 'local') throw error;
+    }
   }
   if (!isLLMConfigured() || !process.env.LLM_PLANNER_MODEL?.trim()) throw Error('尚未配置可用的模型');
   try {
@@ -220,21 +294,25 @@ export async function planIntent(
         model: process.env.LLM_PLANNER_MODEL.trim(),
         temperature: 0,
         max_tokens: 350,
+        ...(/^https:\/\/api\.deepseek\.com(\/|$)/.test(process.env.LLM_BASE_URL || '')
+          ? { thinking: { type: 'disabled' }, response_format: { type: 'json_object' as const } }
+          : {}),
         messages: [
           {
             role: 'system',
             content:
-              '解析城市形态工作流请求，返回 JSON Intent。action 为 branch/compare/explain/top。可选 patch 为 k(3/4),stat(mean/median),row/col/metric(base/edge/road/junction/distance/shareChange，行列不可用 shareChange)，filter 为 field、op(gt/gte/lt/lte)、value，clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
+              '解析工作流请求。返回扁平 JSON 对象，如 {"action":"branch","patch":{"stat":"median","k":4}}，不要加 intent 外层。过滤与改参统一使用 branch。字段值仅用 fields 中的 key。action 为 branch/compare/explain/top。patch 可包含 k(3/4),stat(mean/median),row/col/metric，字段必须来自提供的 fields，metric 仅数值字段。filter 包含 field、op(gt/gte/lt/lte/eq/neq)、value，分类字段仅用 eq/neq。clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
           },
-          { role: 'user', content: JSON.stringify({ question, current }) },
+          { role: 'user', content: JSON.stringify({ question, current, fields: availableFields(extra) }) },
         ],
       },
-      { timeout: 12000, maxRetries: 0 },
+      { timeout: 26000, maxRetries: 0 },
     );
     const intent: unknown = JSON.parse(response.choices[0]?.message.content || '{}');
-    if (!validIntent(intent)) throw Error('模型返回的意图无效');
+    if (!validIntent(intent, extra)) throw Error('模型返回的意图无效');
     return { intent, source: 'model' };
   } catch (error) {
+    if (mode === 'auto') throw Error('云端暂不可用，本地未能确定完整意图。请明确字段与条件。');
     if ((error as { status?: number })?.status === 401) throw Error('模型鉴权失败，请检查模型 API 密钥');
     throw Error('模型解析失败或返回了无效意图，请检查配置或使用本地指令');
   }

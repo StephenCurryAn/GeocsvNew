@@ -16,6 +16,7 @@ import {
   type Row,
 } from './flowEngine';
 type Advice = {
+  fields?: import('./fieldSchema').DataField[];
   question: string;
   focus: string;
   plan: ReturnType<typeof compile>;
@@ -169,7 +170,15 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
     try {
       await ready();
       await exists(pool, req.params.runId);
-      res.json({ semantic: semanticAvailable(), turns: await dialogue(req.params.runId) });
+      res.json({
+        semantic: semanticAvailable(),
+        provider:
+          /^https:\/\/api\.deepseek\.com(\/|$)/.test(process.env.LLM_BASE_URL || '') &&
+          process.env.ALIYUN_API_KEY
+            ? 'DeepSeek'
+            : undefined,
+        turns: await dialogue(req.params.runId),
+      });
     } catch (e) {
       respond(res, e);
     }
@@ -197,10 +206,18 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       if (!g || !branch || g.nodes.some((n) => !state.outputs[n.id]))
         throw Error('请先运行流程并选择有效的透视分支。');
       // Plan before taking the database lock, then recheck the revision in save().
-      const parsed = await planIntent(contextualize(question, g, branch), branch.params as Current, mode);
+      const binding = await pool.query('SELECT binding FROM geocsv_research_runs WHERE id=$1', [id]);
+      const extra = binding.rows[0]?.binding?.fields;
+      const parsed = await planIntent(
+        contextualize(question, g, branch, extra),
+        branch.params as Current,
+        mode,
+        extra,
+      );
       const plan = compile(g, base, previous, parsed.intent);
       const doc = await save(id, { graph: plan.graph, revision, target: 'all', mode: 'all' }, true, {
         question,
+        fields: extra,
         focus,
         plan,
         parsed,
@@ -218,7 +235,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       body.revision < 0
     )
       throw Error('版本或请求格式无效');
-    const graph = validateGraph(body.graph);
+    let graph = validateGraph(body.graph);
     if (execute && (!['step', 'downstream', 'all'].includes(body.mode) || typeof body.target !== 'string'))
       throw Error('执行方式无效');
     await ready();
@@ -228,6 +245,8 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       await exists(db, id);
       // Serialize first creation as well as subsequent revisions.
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const binding = await db.query('SELECT binding FROM geocsv_research_runs WHERE id=$1', [id]);
+      graph = validateGraph(body.graph, binding.rows[0]?.binding?.fields || []);
       const state = await read(db, id, true);
       if (state.revision !== body.revision) throw new HttpError(409, '工作流版本已变化，请刷新后重试');
       let outputs = invalidate(graph, state.outputs, changedNodes(state.graph, graph));
@@ -255,6 +274,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
             id: randomUUID(),
             question,
             source: parsed.source,
+            model: parsed.source === 'model' ? process.env.LLM_PLANNER_MODEL : undefined,
             intent: parsed.intent,
             createdAt: new Date().toISOString(),
             executed,
@@ -266,6 +286,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
               focus,
               parsed.intent,
               question,
+              advice.fields,
             ),
           };
           await db.query('INSERT INTO geocsv_research_dialogue(run_id,turn) VALUES($1,$2)', [
