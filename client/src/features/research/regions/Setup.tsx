@@ -63,10 +63,12 @@ function inputs(u: Files, tool?: Tool): RegionalConfig {
 }
 export function Setup({
   initialFiles,
+  onDone,
   tool,
   close,
 }: {
   initialFiles?: File[];
+  onDone?: (id: string) => void;
   tool?: Tool;
   close: () => void;
 }) {
@@ -124,7 +126,8 @@ export function Setup({
       for (const [k, u] of Object.entries(files)) if (u) data.append(k, u.file);
       data.append('config', JSON.stringify(form));
       const result = await api<{ runId: string }>('', data);
-      location.assign(runUrl(result.runId));
+      if (onDone) onDone(result.runId);
+      else location.assign(runUrl(result.runId));
     } catch (e) {
       fail((e as Error).message);
       wait(false);

@@ -13,7 +13,9 @@ if (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$roo
 }
 if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
 $env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
-$env:PORT = '3000'
+$env:PORT = '3017'
+$env:RESEARCH_API = 'http://127.0.0.1:3017'
+$env:RESEARCH_ALLOWED_ORIGINS = 'http://127.0.0.1:5177,http://localhost:5177'
 $env:RESEARCH_LOCAL_ONLY = '1'
 # This research DB already references files uploaded from the previous checkout.
 $previousAssets = Join-Path $root '..\11-dataset-library\.research-assets'
@@ -27,8 +29,8 @@ if (!$env:RESEARCH_BGE_DIR -and (Test-Path -LiteralPath $previousModel)) {
 $node = (Get-Command node).Source
 Push-Location $root
 try {
-    if (Get-NetTCPConnection -State Listen -LocalPort 3000,5173 -ErrorAction SilentlyContinue) {
-        throw 'Port 3000 or 5173 in use. Check existing services before launching this checkout.'
+    if (Get-NetTCPConnection -State Listen -LocalPort 3017,5177 -ErrorAction SilentlyContinue) {
+        throw 'Port 3017 or 5177 in use. Check existing services before launching this checkout.'
     }
     foreach ($dir in 'client','server') {
         if (!(Test-Path "$dir\node_modules")) {
@@ -48,14 +50,14 @@ try {
     if ($LASTEXITCODE) { throw 'Start Docker Desktop and check the database' }
     New-Item -ItemType Directory -Force -Path .tmp | Out-Null
     $api = Start-Process -FilePath $node -ArgumentList '-r','ts-node/register','src/index.ts' -WorkingDirectory "$root\server" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\express.log" -RedirectStandardError "$root\.tmp\express.err" -PassThru
-    $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5173','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
+    $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5177','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
     Write-Output "API PID $($api.Id), web PID $($web.Id)"
     foreach ($attempt in 1..50) {
         if ($api.HasExited -or $web.HasExited) { throw 'Service exited. See .tmp logs.' }
         Start-Sleep -Seconds 1
         try {
-            $status = Invoke-RestMethod 'http://127.0.0.1:5173/api/research/status' -TimeoutSec 3
-            if ($status.status) { Write-Output 'http://127.0.0.1:5173/?studio'; return }
+            $status = Invoke-RestMethod 'http://127.0.0.1:5177/api/research/status' -TimeoutSec 3
+            if ($status.status) { Write-Output 'http://127.0.0.1:5177/?studio'; return }
         } catch { continue }
     }
     throw 'Service startup timed out. See .tmp logs.'

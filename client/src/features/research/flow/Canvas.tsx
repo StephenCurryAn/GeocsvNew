@@ -139,6 +139,7 @@ export function Canvas({
   const instance = useRef<ReactFlowInstance<DiagramNode> | null>(null);
   const [moving, move] = useState<{ id: string; x: number; y: number }>();
 
+  const [lineage, trace] = useState(false);
   const [showSource, expand] = useState(false);
   const n = g.nodes.find((n) => n.id === selected)!;
   const nodes: DiagramNode[] = g.nodes.map((s) => ({
@@ -196,7 +197,9 @@ export function Canvas({
 
   return (
     <div className="wf-canvas">
-      {(measure || region) && showSource ? (
+      {lineage ? (
+        <Lineage fields={schema ?? []} title={title} />
+      ) : (measure || region) && showSource ? (
         <ToolGraph plan={measure ?? region!.plan} runId={runId} />
       ) : (
         <>
@@ -276,7 +279,16 @@ export function Canvas({
           </div>
         </>
       )}
-      {(region || measure) && (
+      {!showSource && schema?.some((f) => f.origin) && (
+        <button
+          className="rg-source-toggle"
+          style={{ right: lineage ? 24 : 158 }}
+          onClick={() => trace(!lineage)}
+        >
+          {lineage ? '返回分析分支' : '指标来源'}
+        </button>
+      )}
+      {!lineage && (region || measure) && (
         <button className="rg-source-toggle" onClick={() => expand(!showSource)}>
           {showSource ? '返回分析分支' : '展开输入流程'}
         </button>
@@ -285,6 +297,94 @@ export function Canvas({
   );
 }
 
+function Lineage({ fields, title }: { fields: DataField[]; title: string }) {
+  const nodes: Node[] = [];
+  const edges: { id: string; source: string; target: string; markerEnd: { type: MarkerType } }[] = [];
+  const columns = new Map<string, number>();
+  const levels = new Map<number, number>();
+  const connect = (source: string, target: string) =>
+    edges.push({ id: source + '-' + target, source, target, markerEnd: { type: MarkerType.ArrowClosed } });
+  function node(id: string, level: number, heading: string, detail: string) {
+    const index = levels.get(level) ?? 0;
+    levels.set(level, index + 1);
+    columns.set(id, level);
+    nodes.push({
+      id,
+      position: { x: level * 280, y: index * 112 },
+      data: {
+        label: (
+          <div style={{ textAlign: 'left', overflowWrap: 'anywhere' }}>
+            <small>{heading}</small>
+            <div>{detail}</div>
+          </div>
+        ),
+      },
+      style: {
+        border: '1px solid var(--border)',
+        width: 212,
+        background: 'var(--panel)',
+        color: 'var(--ink)',
+        borderRadius: 6,
+        fontSize: 13,
+        padding: 12,
+      },
+    });
+  }
+  node('base', 0, 'v1 · 研究单元', title);
+  const sources = new Map<string, string>();
+  const fieldNodes = new Map<string, string>();
+  for (const f of fields) {
+    const o = f.origin;
+    if (!o) {
+      fieldNodes.set(f.key, 'base');
+      continue;
+    }
+    const id = o.kind === 'lisa' ? 'study' + o.study : f.key;
+    fieldNodes.set(f.key, id);
+    if (columns.has(id)) continue;
+    const label = (k: string) => fields.find((t) => t.key === k)?.label ?? k;
+    const upstream = new Set(o.inputs?.map((k) => fieldNodes.get(k) ?? 'base') ?? ['base']);
+    const ref = o.kind === 'join' ? o.from : o.digest;
+    if (ref) {
+      if (!sources.has(ref)) {
+        const source = 'src' + ref;
+        node(source, 0, o.kind === 'join' ? '关联研究' : 'CSV 属性表', o.title ?? '外部表格');
+        sources.set(ref, source);
+      }
+      upstream.add(sources.get(ref)!);
+    }
+    const depth = Math.max(...Array.from(upstream, (k) => columns.get(k) ?? 0)) + 1;
+    const detail =
+      o.expression?.replace(/\[([^\]]+)\]/g, (_, k) => label(k)) ??
+      o.category ??
+      (o.options
+        ? [
+            o.title,
+            o.options.contiguity,
+            o.options.permutations,
+            o.correction?.toUpperCase(),
+            'α ' + o.alpha,
+          ].join(' · ')
+        : o.code
+          ? '按 ' + o.code + ' 关联'
+          : '编码与几何校验');
+    node(id, depth, 'v' + o.version + ' · ' + (o.kind === 'lisa' ? 'Moran / LISA' : f.label), detail);
+    for (const k of upstream) connect(k, id);
+  }
+  for (const n of nodes) n.position.y -= (levels.get(columns.get(n.id)!)! - 1) * 56;
+  return (
+    <ReactFlow
+      nodes={nodes.map((n) => ({ ...n, sourcePosition: Position.Right, targetPosition: Position.Left }))}
+      edges={edges}
+      fitView
+      nodesConnectable={false}
+      nodesDraggable={false}
+      deleteKeyCode={null}
+    >
+      <Background gap={20} size={1.15} color="var(--wf-dot)" />
+    </ReactFlow>
+  );
+}
 function ToolGraph({ plan, runId }: { plan: Definition; runId: string }) {
   const labels: Record<string, string> = {
     ...steps,

@@ -154,7 +154,7 @@ function AnalysisStudio() {
           setPack({
             rows: next.rows,
             features: next.features,
-            regionId: next.binding?.mode === 'region' ? requested : undefined,
+            regionId: next.binding?.mode === 'region' ? (next.binding.project?.root ?? requested) : undefined,
             version: requested,
             roads: next.binding?.roads !== 'osm' ? next.binding?.roads : undefined,
             bounds: next.binding?.boundary === 'town' ? undefined : bounds,
@@ -226,21 +226,34 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
         ? {
             ...defaultView,
             points: run.binding.mode === 'region' && (run.binding.summary?.total ?? 0) < 3000,
-            solid: true,
+            solid: !run.binding.project?.lisaKey,
             color: (run.binding.mode === 'region'
               ? (numeric.find((f) => f.label === '每百平方公里点位数') ?? numeric[0])
               : numeric[0]
             ).key as View['color'],
-            height: (run.binding.mode === 'spatial'
-              ? (numeric.find((f) => f.label === '线网密度') ??
-                numeric.find((f) => f.label === '末期分类占比') ??
-                numeric[0])
-              : numeric[0]
+            height: (
+              numeric.find(
+                (f) =>
+                  f.key ===
+                  run.binding?.fields?.find((field) => field.key === run.binding?.project?.lisaKey)?.origin
+                    ?.options?.field,
+              ) ??
+              (run.binding.mode === 'spatial'
+                ? (numeric.find((f) => f.label === '线网密度') ??
+                  numeric.find((f) => f.label === '末期分类占比') ??
+                  numeric[0])
+                : numeric[0])
             ).key as View['height'],
           }
         : defaultView,
     );
-  const firstCode = seed.rows.find((u) => u.code === '370724113')?.code ?? seed.rows[0].code;
+  const clusterKey = run.binding?.project?.lisaKey;
+  const firstCode =
+    (clusterKey
+      ? seed.rows.find((u) => String(u[clusterKey as keyof typeof u]) === 'HH')?.code
+      : undefined) ??
+    seed.rows.find((u) => u.code === '370724113')?.code ??
+    seed.rows[0].code;
   const binding = run.binding;
   const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
   const title = binding?.title || '潍坊市',
@@ -538,7 +551,9 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             <PanelLeft />
           </button>
         </div>
-        {region && run.runId && <RegionalResult region={region} runId={run.runId} focus={focus} />}
+        {region && run.runId && (
+          <RegionalResult region={region} runId={binding?.project?.root ?? run.runId} focus={focus} />
+        )}
         <div className="rs-section">
           {(
             [

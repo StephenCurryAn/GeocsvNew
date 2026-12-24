@@ -1,4 +1,5 @@
 import { aggregate, statLabels } from './shared/grouping';
+import { formatNumber } from './shared/numberFormat';
 import { randomUUID } from 'node:crypto';
 import { validateGraph, type Graph, type Node, type Output, type Row } from './flowEngine';
 import { availableFields, type DataField } from './fieldSchema';
@@ -29,7 +30,9 @@ const dictionaries = (extra?: DataField[]) => ({
   units: { ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.unit || ''])) },
 });
 const describe = (f: Filter, fields: Record<string, string>, units: Record<string, string>) =>
-  fields[f.field] + symbols[f.op] + f.value + ' ' + (units[f.field] || '');
+  'codes' in f
+    ? '选区 · ' + f.value + ' 个单元'
+    : fields[f.field] + symbols[f.op] + f.value + ' ' + (units[f.field] || '');
 const label = (p: Current) =>
   (p.rowBins || p.colBins ? '自选分组' : '零一二三四五六七八九十'[p.k] + '分位') + ' · ' + statLabels[p.stat];
 const same = (a: object, b: object) =>
@@ -45,6 +48,7 @@ export function contextualize(question: string, graph: Graph, branch: Node, extr
   const filters = chain(graph, branch);
   if (filters.length > 1) throw Error('这条分支有多个筛选条件，请指明要改动的字段。');
   const f = filters[0]?.params as Filter | undefined;
+  if (f && 'codes' in f) throw Error('选区按单元编码保存，请指定要筛选的数值字段。');
   if (!f) throw Error('当前没有筛选条件，请指明要调整的字段及比较方式。');
   if ((q.includes('上限') && f.op.startsWith('g')) || (q.includes('下限') && f.op.startsWith('l')))
     throw Error('请指明筛选字段和新的上限或下限。');
@@ -112,9 +116,10 @@ export function compile(g: Graph, base: string, previous: string | undefined, in
   if (nodes.length > 64) throw Error('这次实验会超过 64 个节点。请先保存模板并精简分支。');
   return { graph: validateGraph({ nodes }), left: ref, right };
 }
-const formatValue = (v: unknown) =>
-  typeof v === 'number' ? String(Number(v.toFixed(4))) : String(v ?? '缺测');
-const signed = (n: number) => (Number.isFinite(n) ? (n > 0 ? '+' : '') + n.toFixed(2) : '缺测');
+const formatValue = (v: unknown, unit?: string) =>
+  typeof v === 'number' ? formatNumber(v, { unit }) : String(v ?? '缺测');
+const signed = (n: number, unit?: string, stat?: string) =>
+  Number.isFinite(n) ? formatNumber(n, { unit, stat, positiveSign: true }) : '缺测';
 export function evidence(
   plan: ReturnType<typeof compile>,
   outputs: Record<string, Output>,
@@ -155,7 +160,8 @@ export function evidence(
     const sample = out.cells.flatMap((c) => c.codes.map((k) => rows.get(k)![params.metric]));
     const overall = sample.length ? sample.reduce((x, y) => x + y, 0) / sample.length : null;
     const failed = chain(graph, node).find((s) => !outputs[s.id]?.codes?.includes(unitCode))?.params as
-      Filter | undefined;
+      | Filter
+      | undefined;
     return {
       node: node.id,
       tag: tag(branches(graph).findIndex((n) => n.id === node.id)),
@@ -170,7 +176,7 @@ export function evidence(
       exclusion: failed
         ? fields[failed.field] +
           '为 ' +
-          formatValue(rows.get(unitCode)![failed.field]) +
+          formatValue(rows.get(unitCode)![failed.field], units[failed.field]) +
           ' ' +
           units[failed.field] +
           '，未满足 ' +
@@ -206,7 +212,7 @@ export function evidence(
             b.metric +
             statLabels[b.params.stat] +
             '为 ' +
-            signed(b.value) +
+            signed(b.value, b.unit, b.params.stat) +
             ' ' +
             b.unit +
             '，共 ' +
@@ -239,9 +245,9 @@ export function evidence(
         '按单元等权计算，入样单元的' +
           a.metric +
           '均值从 ' +
-          signed(a.overall) +
+          signed(a.overall, a.unit, 'mean') +
           ' 变为 ' +
-          signed(b.overall) +
+          signed(b.overall, b.unit, 'mean') +
           ' ' +
           b.unit +
           '。',
@@ -261,13 +267,13 @@ export function evidence(
           '所在组的' +
           b.metric +
           '从 ' +
-          signed(a.value!) +
+          signed(a.value!, a.unit, a.params.stat) +
           ' 变为 ' +
-          signed(b.value!) +
+          signed(b.value!, b.unit, b.params.stat) +
           ' ' +
           b.unit +
           '，差值 ' +
-          signed(diff!) +
+          signed(diff!, b.unit, b.params.stat) +
           ' ' +
           b.unit +
           '。',
@@ -288,18 +294,25 @@ export function evidence(
             '若新组仍用' +
               statLabels[a.params.stat] +
               '，结果为 ' +
-              signed(mid) +
+              signed(mid, b.unit, a.params.stat) +
               ' ' +
               b.unit +
               '。再切换统计方式，差值为 ' +
-              signed(b.value! - mid) +
+              signed(b.value! - mid, b.unit, b.params.stat) +
               ' ' +
               b.unit +
               '。',
           );
         }
         answer.push(
-          unit.name + '自身的' + b.metric + '仍为 ' + signed(unit[b.params.metric]) + ' ' + b.unit + '。',
+          unit.name +
+            '自身的' +
+            b.metric +
+            '仍为 ' +
+            signed(unit[b.params.metric], b.unit) +
+            ' ' +
+            b.unit +
+            '。',
         );
       } else if (a.params.stat !== b.params.stat) answer.push('组员相同，差异仅来自汇总方式。');
       else answer.push('跟踪单元的同组成员和汇总方式均未改变。');

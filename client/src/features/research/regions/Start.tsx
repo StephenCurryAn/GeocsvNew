@@ -1,16 +1,118 @@
 import { useState, useEffect, useRef } from 'react';
-import { ArrowRight, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { Library, type Binding } from '../Library';
 import { Measure } from './Measure';
-import { MoranStudy } from './MoranStudy';
+
 import { Modal } from './Setup';
 import { roles, api, runUrl, type Tool } from './data';
 import { Setup } from './Setup';
 import './region.css';
-type Run = { id: string; title: string; mode: 'compute' | 'join' | 'region' | 'spatial'; created_at: string };
+import './launch.css';
+type Run = {
+  n: number;
+  root?: string;
+  id: string;
+  title: string;
+  mode: 'compute' | 'join' | 'region' | 'spatial';
+  created_at: string;
+};
 const tasks = { region: '区域统计', compute: '城市形态', join: '指标挂接', spatial: '空间测度' };
+const shortcuts = [
+  ['区域统计', '点位落面 · 事件计数', '区域统计 点 设施 POI 分布 311 按区汇总 人口'],
+  [
+    '空间测度',
+    '线网密度 · 距离 · 覆被变化',
+    '测度 路网 道路 河网 线网 密度 距离 土地 覆被 栅格 变化 形态 tif',
+  ],
+  ['关联与透视', '表格挂接 · 指标交叉', '属性 关联 表格 合并 挂接 CSV 透视 表'],
+  ['集聚与检验', '冷热区 · 空间自相关', '集聚 检验 热点 冷点 空间自相关 Moran LISA 坑洞'],
+];
+function Diagram({ i }: { i: number }) {
+  return (
+    <svg
+      width="63"
+      height="52"
+      viewBox="0 0 66 54"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.1"
+      aria-hidden
+    >
+      {i === 0 ? (
+        <>
+          <path d="M4 13L24 5L56 10L61 29L45 49L14 45L4 13ZM24 5L30 26L14 45M30 26L61 29" />
+          {[
+            [16, 18],
+            [21, 28],
+            [38, 17],
+            [50, 22],
+            [32, 34],
+            [46, 39],
+            [39, 41],
+          ].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r="1.9" fill="currentColor" />
+          ))}
+        </>
+      ) : i === 1 ? (
+        <>
+          <path opacity=".45" d="M9 6H58V48H9ZM9 20H58M9 34H58M21 6V48M33 6V48M45 6V48" />
+          <path strokeWidth="2" d="M2 40L21 33L32 15L47 21L64 8M47 21L42 35L55 51" />
+          <path fill="currentColor" opacity=".18" d="M9 34H21V48H9ZM21 20H33V34H21ZM33 6H45V20H33Z" />
+        </>
+      ) : i === 2 ? (
+        <>
+          {Array.from({ length: 12 }, (_, i) => (
+            <rect
+              key={i}
+              x={6 + (i % 4) * 14}
+              y={9 + Math.floor(i / 4) * 13}
+              width="11"
+              height="10"
+              fill="currentColor"
+              stroke="none"
+              opacity={[0.3, 0.14, 0.23, 0.55, 0.12, 0.4, 0.8, 0.16, 0.4, 0.7, 0.24, 0.22][i]}
+            />
+          ))}
+        </>
+      ) : (
+        <>
+          <path d="M31 3L50 9L62 29L46 45L21 50L4 31L11 11ZM11 11L23 19L19 32L4 31M31 3L33 15L45 23L50 9M45 23L42 36L62 29M42 36L46 45M21 50L31 38" />
+          <path fill="currentColor" fillOpacity=".55" d="M23 19L33 15L45 23L42 36L31 38L19 32Z" />
+          <path fill="currentColor" fillOpacity=".22" d="M42 36L62 29L46 45Z" />
+        </>
+      )}
+    </svg>
+  );
+}
 export function Start() {
+  const [question, type] = useState('');
+  const [drag, hover] = useState(false);
+  const [matches, results] = useState<number[]>([]);
+  function launch(i: number) {
+    results([]);
+    fail('');
+    [() => start('blank'), () => start('measure'), () => open('join'), () => study('select')][i]();
+  }
+  function route() {
+    const q = question.trim().toLowerCase();
+    if (/芝加哥|chicago/.test(q)) {
+      void chicago();
+      return;
+    }
+    if (/潍坊|weifang/.test(q)) {
+      location.assign('?studio&example');
+      return;
+    }
+    const found = shortcuts.flatMap(([title, , keywords], i) =>
+      [title, ...keywords.split(' ')].some((k) => q.includes(k.toLowerCase()) || k.toLowerCase().includes(q))
+        ? [i]
+        : [],
+    );
+    if (found.length === 1) launch(found[0]);
+    else results(found.length ? found : [0, 1, 2, 3]);
+  }
+
   const { dark, changeMode } = useWorkbenchAppearance();
   const [library, open] = useState<'join' | 'compute'>();
   const [setup, start] = useState<'blank' | 'measure' | Tool | undefined>(() =>
@@ -44,8 +146,41 @@ export function Start() {
       wait(true);
       fail('');
       const data = await api<{ runId: string }>('/chicago', {});
-      if (inspect) study(data.runId);
-      else location.assign(runUrl(data.runId));
+      if (inspect) location.assign(runUrl(data.runId) + '&moran');
+      else {
+        const p = await api<{ versions: { id: string; example?: string }[] }>('/projects/' + data.runId);
+        const known = p.versions.find((v) => v.example === 'street-bh');
+        if (known) {
+          location.assign(runUrl(known.id) + '&data&lisa');
+          return;
+        }
+        const a = 'Pothole in Street Complaint',
+          b = 'Alley Pothole Complaint';
+        const counted = await api<{ runId: string; fields: { key: string }[] }>('/projects/' + data.runId, {
+          kind: 'categories',
+          categories: [a, b],
+          labels: { [a]: '街道坑洞投诉', [b]: '巷道坑洞投诉' },
+        });
+        const study = await fetch('/api/research/moran-study/' + counted.runId, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            field: counted.fields.at(-2)?.key,
+            contiguity: 'queen',
+            permutations: 9999,
+            seed: 42,
+          }),
+        });
+        const row = await study.json();
+        if (!study.ok) throw Error(row.error);
+        const saved = await api<{ runId: string }>('/projects/' + counted.runId, {
+          kind: 'lisa',
+          study: row.id,
+          alpha: 0.05,
+          correction: 'bh',
+        });
+        location.assign(runUrl(saved.runId) + '&data&lisa');
+      }
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -134,45 +269,60 @@ export function Start() {
         </div>
       </header>
       <main className="rg-home">
-        <div className="home-heading">
+        <form
+          className={'launch' + (drag ? ' drop-active' : '')}
+          onSubmit={(e) => {
+            e.preventDefault();
+            route();
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            hover(true);
+          }}
+          onDragLeave={() => hover(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            hover(false);
+            void drop(e.dataTransfer.files);
+          }}
+        >
           <h1>新建研究</h1>
-          <span>选择要解决的问题，或从文件开始</span>
-        </div>
-        <div className="atlas-tasks">
-          {[
-            ['区域统计', '各区有多少设施或事件？', '点位 · 区域 · 人口'],
-            ['空间测度', '道路有多密，覆被如何变化？', '线网 · 距离 · 分类栅格'],
-            ['关联与透视', '不同指标之间有什么联系？', '边界 · CSV · 交叉分组'],
-            ['集聚与检验', '空间上是否存在聚集？', 'Moran / LISA · 分支对比'],
-          ].map(([name, desc, tag], i) => (
-            <button
-              key={name}
-              onClick={() =>
-                [() => start('blank'), () => start('measure'), () => open('join'), () => study('select')][i]()
-              }
-            >
-              <div className="task-number">
-                0{i + 1}
-                <ArrowRight size={16} />
-              </div>
-              <b>{name}</b>
-              <span>{desc}</span>
-              <small>{tag}</small>
+          <div className="search-task">
+            <Search size={18} />
+            <input
+              aria-label="检索研究任务"
+              value={question}
+              onChange={(e) => {
+                type(e.target.value);
+                results([]);
+              }}
+              placeholder="输入研究问题或关键词，查找任务与案例"
+            />
+            <button type="submit">
+              查找任务 <ArrowRight size={15} />
             </button>
-          ))}
+            {matches.length > 0 && (
+              <div className="task-list">
+                {matches.map((i) => (
+                  <button key={i} type="button" onClick={() => launch(i)}>
+                    {shortcuts[i][0]}
+                    <small>{shortcuts[i][1]}</small>
+                  </button>
+                ))}
+                <button type="button" onClick={() => results([])}>
+                  收起
+                </button>
+              </div>
+            )}
+          </div>
           <button
-            className="atlas-drop"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              void drop(e.dataTransfer.files);
-            }}
+            type="button"
+            className="launch-drop"
             onClick={() => upload.current?.click()}
+            title="支持 GeoJSON、CSV 和 GeoTIFF，可拖放多个文件"
           >
-            <strong>＋</strong>
-            <b>拖入数据</b>
-            <span>点位、线网或分类栅格</span>
-            <small>GeoJSON · CSV · TIFF</small>
+            <Upload size={17} />
+            {drag ? '松开以导入' : '导入或拖入数据'}
           </button>
           <input
             hidden
@@ -185,6 +335,17 @@ export function Start() {
               e.currentTarget.value = '';
             }}
           />
+        </form>
+        <div className="atlas-tasks">
+          {shortcuts.map(([name, desc], i) => (
+            <button key={name} onClick={() => launch(i)}>
+              <Diagram i={i} />
+              <div>
+                <b>{name}</b>
+                <span>{desc}</span>
+              </div>
+            </button>
+          ))}
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="home-panels">
@@ -193,24 +354,26 @@ export function Start() {
             <div className="atlas-pair">
               <button disabled={busy} onClick={() => void chicago()}>
                 <div className="plate">
-                  <img src="/atlas/chicago.svg" alt="芝加哥各社区请求总量分布" />
+                  <img src="/atlas/chicago17.png" alt="芝加哥街道坑洞投诉显著高高集聚区" />
                   <span>CHICAGO</span>
-                  <small>41°53′ N</small>
+                  <small>HH 高–高集聚</small>
                 </div>
                 <article>
-                  <small>2024 年 1 月 / 区域统计</small>
+                  <small>2024.01 / Moran · LISA</small>
                   <b>
-                    芝加哥 · 311 服务请求 <ArrowRight size={17} />
+                    芝加哥 · 街道坑洞投诉 <ArrowRight size={17} />
                   </b>
-                  <p>77 个社区 · 89,807 条市民上报</p>
-                  <footer>{busy ? '正在读取社区和点位…' : '芝加哥市开放数据'}</footer>
+                  <p>77 个社区 · 6,453 条已归属请求</p>
+                  <footer>
+                    {busy ? '正在载入研究…' : '芝加哥市 311 · OpenFreeMap · OpenMapTiles · © OpenStreetMap'}
+                  </footer>
                 </article>
               </button>
               <button onClick={() => location.assign('?studio&example')}>
                 <div className="plate">
-                  <img src="/atlas/weifang.svg" alt="潍坊建成占比变化" />
+                  <img src="/atlas/weifang17.png" alt="潍坊建成占比变化" />
                   <span>WEIFANG</span>
-                  <small>36°43′ N</small>
+                  <small>建成占比 × 净变化</small>
                 </div>
                 <article>
                   <small>2018 — 2023 / 城市形态</small>
@@ -218,7 +381,7 @@ export function Start() {
                     潍坊 · 建成空间演变 <ArrowRight size={17} />
                   </b>
                   <p>122 个街镇 · 3 期土地覆被与路网</p>
-                  <footer>LandScope / OpenStreetMap</footer>
+                  <footer>LandScope · Esri Land Cover · © OpenStreetMap</footer>
                 </article>
               </button>
             </div>
@@ -229,10 +392,13 @@ export function Start() {
                 最近研究<button onClick={() => show(true)}>近 30 次 ↗</button>
               </h2>
               {recent.slice(0, 4).map((r) => (
-                <a key={r.id} href={runUrl(r.id)}>
-                  <b>{r.title}</b>
+                <a key={r.id} href={runUrl(r.id)} title={tasks[r.mode]}>
+                  <b>
+                    <i data-type={r.mode} />
+                    {r.title}
+                  </b>
                   <small>
-                    {tasks[r.mode]}{' '}
+                    {r.n?.toLocaleString()} 单元 ·{' '}
                     {new Date(r.created_at).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}
                   </small>
                 </a>
@@ -246,7 +412,14 @@ export function Start() {
                   <b>
                     {t.name} <em>v{t.version}</em>
                   </b>
-                  <small>{t.definition.inputs.map((k) => roles[k]).join(' + ')}</small>
+                  <small>
+                    {t.definition.inputs.map((k) => roles[k]).join(' + ')} →{' '}
+                    {t.definition.mode === 'spatial'
+                      ? '空间测度'
+                      : t.definition.mode === 'rate'
+                        ? '人口标准化'
+                        : '落面计数'}
+                  </small>
                 </button>
               ))}
               {!tools.length && <p>在流程中选择计算步骤，存为可复用的工具。</p>}
@@ -303,7 +476,7 @@ export function Start() {
               <small>Moran / LISA</small>
             </button>
             {recent.slice(0, 8).map((r) => (
-              <button key={r.id} onClick={() => study(r.id)}>
+              <button key={r.id} onClick={() => location.assign(runUrl(r.id) + '&moran')}>
                 {r.title}
                 <small>Moran / LISA</small>
               </button>
@@ -318,9 +491,7 @@ export function Start() {
             {error && <p role="alert">{error}</p>}
           </main>
         </Modal>
-      ) : (
-        stats && <MoranStudy runId={stats} close={() => study('')} />
-      )}
+      ) : null}
     </div>
   );
 }

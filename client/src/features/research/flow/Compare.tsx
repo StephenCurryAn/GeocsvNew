@@ -1,7 +1,17 @@
 import { useState } from 'react';
 import type { Map as GLMap } from 'maplibre-gl';
 import { ScanLine } from 'lucide-react';
-import { fieldInfo, type DataField, scale, type Pack, type View, signed, type Unit } from '../pivot';
+import {
+  fieldInfo,
+  formatNumber,
+  type DataField,
+  scale,
+  type Pack,
+  type View,
+  signed,
+  type Unit,
+} from '../pivot';
+import { lisaColors } from '../regions/lisaColors';
 import { StudioMap } from '../StudioMap';
 import {
   branches,
@@ -40,9 +50,21 @@ export function BranchCompare({
   apply: (n: Branch) => void;
   back: () => void;
 }) {
-  const ps = branches(g),
-    [a, setA] = useState(pairIds?.[0] ?? ps[0]?.id),
-    [b, setB] = useState(pairIds?.[1] ?? ps[1]?.id);
+  const ps = branches(g);
+  const topics = ps
+    .filter(
+      (p) =>
+        p.parent === g.nodes.find((n) => n.kind === 'source')?.id &&
+        schema?.some(
+          (f) => f.origin?.prop === 'cluster' && (f.key === p.params.row || f.key === p.params.col),
+        ),
+    )
+    .reverse();
+  const defaults = pairIds ?? (topics.length >= 2 ? topics : ps).map((p) => p.id);
+  const [chosenA, setA] = useState<string>(),
+    [chosenB, setB] = useState<string>();
+  const a = chosenA ?? defaults[0],
+    b = chosenB ?? defaults[1];
   const [solid, change] = useState(view.solid),
     [maps] = useState(() => new Set<GLMap>());
   const [groupOnly, highlight] = useState(false);
@@ -128,6 +150,17 @@ export function BranchCompare({
           const domain = new Set(out?.cells?.flatMap((x) => x.codes));
           const model = { ...view, solid, units: true, period: undefined, color: metric, network: false };
           const { colors, cuts } = scale(pack.rows, model);
+          const cluster = schema?.find(
+            (f) => (f.key === row || f.key === col) && f.origin?.prop === 'cluster',
+          );
+          const topic = cluster
+            ? {
+                label: cluster.label,
+                clusters: Object.fromEntries(
+                  pack.rows.map((u) => [u.code, String(u[cluster.key as typeof metric])]),
+                ),
+              }
+            : undefined;
           const bands =
             metric === 'shareChange' && !view.grading
               ? ['< 0', '0', '(0, 1]', '(1, 2]', '(2, 4]', '> 4']
@@ -145,7 +178,7 @@ export function BranchCompare({
                 >
                   {ps.map((n) => (
                     <option key={n.id} value={n.id} disabled={n === both[1 - i]}>
-                      {tag(n, g)} · {params(n)} · {fieldInfo(n.params.metric, schema)[0]}
+                      {tag(n, g)} · {params(n, schema)} · {fieldInfo(n.params.metric, schema)[0]}
                     </option>
                   ))}
                 </select>
@@ -154,7 +187,17 @@ export function BranchCompare({
                 </button>
               </div>
               <p>
-                {fieldInfo(row, schema)[0]} × {fieldInfo(col, schema)[0]} · {sourceOf(p)}{' '}
+                {cluster?.origin ? (
+                  <>
+                    {cluster.origin.options?.contiguity === 'rook' ? 'Rook' : 'Queen'} ·{' '}
+                    {cluster.origin.options?.permutations.toLocaleString()} 次 · 全局 I{' '}
+                    {cluster.origin.globalI?.toFixed(4)} · p {cluster.origin.globalP?.toFixed(4) ?? '—'}
+                  </>
+                ) : (
+                  <>
+                    {fieldInfo(row, schema)[0]} × {fieldInfo(col, schema)[0]} · {sourceOf(p)}
+                  </>
+                )}
                 {out && ' · ' + out.count + ' 个单元'}
               </p>
               {!out ? (
@@ -166,20 +209,21 @@ export function BranchCompare({
               ) : (
                 <>
                   <div className="wf-number">
-                    <b>{c ? signed(c.value, metric) : '未入样'}</b>{' '}
+                    <b>{c ? signed(c.value, metric, schema, p.params.stat) : '未入样'}</b>{' '}
                     {c && (p.params.stat === 'count' ? '个' : fieldInfo(metric, schema)[1])}{' '}
                     <small>{c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}</small>
                     {flagged && <em>小样本</em>}
                   </div>
                   <div className="wf-map">
                     <StudioMap
+                      topic={topic}
                       schema={schema}
                       dark={dark}
                       maps={maps}
                       pack={pack}
                       view={model}
                       focus={focus}
-                      group={c ? ids : undefined}
+                      group={!topic && c && ids.size < domain.size ? ids : undefined}
                       selected={groupOnly ? ids : domain.size ? domain : new Set([''])}
                       onPick={pick}
                       onBrush={(codes) => {
@@ -187,15 +231,32 @@ export function BranchCompare({
                       }}
                     />
                     <div className="wf-scale">
-                      <strong>
-                        {fieldInfo(metric, schema)[0]} · {fieldInfo(metric, schema)[1]}
-                      </strong>
-                      {colors.map((color, j) => (
-                        <span key={color}>
-                          <i style={{ background: color }} />
-                          {bands[j]}
-                        </span>
-                      ))}
+                      {topic ? (
+                        <>
+                          <strong>
+                            {cluster?.origin?.title} · {cluster?.origin?.correction?.toUpperCase()}{' '}
+                            {cluster?.origin?.alpha}
+                          </strong>
+                          {Array.from(new Set(Object.values(topic.clusters))).map((k) => (
+                            <span key={k}>
+                              <i style={{ background: lisaColors[k] }} />
+                              {k} {Object.values(topic.clusters).filter((x) => x === k).length}
+                            </span>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          <strong>
+                            {fieldInfo(metric, schema)[0]} · {fieldInfo(metric, schema)[1]}
+                          </strong>
+                          {colors.map((color, j) => (
+                            <span key={color}>
+                              <i style={{ background: color }} />
+                              {bands[j]}
+                            </span>
+                          ))}
+                        </>
+                      )}
                       {solid && <small>高度 · {fieldInfo(model.height, schema)[0]}</small>}
                     </div>
                   </div>
@@ -215,7 +276,7 @@ export function BranchCompare({
                 ? '指标不同，分别查看'
                 : !l || !r
                   ? '未同时入样'
-                  : (diff > 0 ? '+' : '') + diff.toFixed(2) + ' ' + unit}
+                  : formatNumber(diff, { unit, stat: left.params.stat, positiveSign: true }) + ' ' + unit}
           </b>
         </div>
         {(['same', 'left', 'right'] as const).map((k, i) => (

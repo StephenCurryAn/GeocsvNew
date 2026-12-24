@@ -34,6 +34,14 @@ type Asset = {
   sample?: Record<string, string>[];
 };
 export type Binding = {
+  project?: {
+    root: string;
+    parent: string;
+    version: number;
+    action: string;
+    lisaKey?: string;
+    graph?: import('./flow/model').Graph | null;
+  };
   title: string;
   mode: 'compute' | 'join' | 'region' | 'spatial';
   sample?: string;

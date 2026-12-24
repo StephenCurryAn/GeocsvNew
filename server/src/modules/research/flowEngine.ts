@@ -73,7 +73,20 @@ export function validateGraph(raw: unknown, extra?: DataField[]): Graph {
     if (n.kind === 'source') {
       if (n.parent !== undefined || Object.keys(p).length) fail('数据源节点不能有上游或参数');
     } else if (n.kind === 'filter') {
-      if (
+      if (p.codes !== undefined) {
+        if (
+          !keys(p, ['codes', 'field', 'op', 'value']) ||
+          p.field !== '__selection' ||
+          p.op !== 'eq' ||
+          p.value !== p.codes?.length ||
+          !Array.isArray(p.codes) ||
+          !p.codes.length ||
+          p.codes.length > 20000 ||
+          p.codes.some((v: unknown) => typeof v !== 'string' || v.length > 500) ||
+          new Set(p.codes).size !== p.codes.length
+        )
+          fail('选区编号无效');
+      } else if (
         !keys(p, ['field', 'op', 'value']) ||
         !metric(p.field) ||
         !['gt', 'gte', 'lt', 'lte', 'eq', 'neq'].includes(p.op) ||
@@ -137,6 +150,11 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
   const input = new Set(parent?.codes || []);
   const selected = rows.filter((r) => input.has(r.code));
   if (n.kind === 'filter') {
+    if (n.params.codes) {
+      const set = new Set(n.params.codes);
+      const codes = selected.filter((r) => set.has(r.code)).map((r) => r.code);
+      return { id, createdAt, count: codes.length, codes };
+    }
     const { field, op, value } = n.params;
     const codes = selected
       .filter((r) =>

@@ -110,5 +110,77 @@ test(
     const restored = await (await fetch(base + 'moran-study/results/' + result.id)).json();
     assert.deepEqual(restored.result, result.result);
     assert.equal(result.result.local.length, 8);
+    await t.test(
+      'join unchanged boundaries, append CSV categories and formula without mutating source',
+      async () => {
+        const project = (id) => 'regions/projects/' + id;
+        const join = await post(project(run.runId), { kind: 'join', from: next.runId, keys: [key] });
+        const mergedKey = join.fields.at(-1).key;
+        assert.notEqual(mergedKey, key);
+        const f = new FormData();
+        f.set(
+          'config',
+          JSON.stringify({
+            code: 'id',
+            keys: ['group', 'count'],
+            name: 'unit.csv',
+            partial: true,
+            kind: 'csv',
+          }),
+        );
+        f.set('csv', new Blob(['id,group,count\n0,foo,2\n1,bar,0']), 'unit.csv');
+        const csv = await post(project(join.runId), f);
+        assert.equal(csv.fields.at(-2).type, 'category');
+        const count = csv.fields.at(-1).key;
+        const formula = await post(project(csv.runId), {
+          kind: 'formula',
+          expression: '[' + mergedKey + ']/[' + count + ']',
+          label: 'ratio',
+          save: true,
+        });
+        const read = async (id) => (await fetch(base + 'status?id=' + id)).json();
+        const final = await read(formula.runId),
+          ratio = formula.fields.at(-1).key;
+        assert.equal(final.binding.project.root, run.runId);
+        assert.equal(final.binding.project.parent, csv.runId);
+        assert.equal(final.rows[0][ratio], rows[0].metrics[key] / 2);
+        assert.equal(final.rows[1][ratio], null);
+        assert.equal(final.rows[2][ratio], null);
+        assert.equal((await read(run.runId)).rows[0][mergedKey], undefined);
+        const meta = await (await fetch(base + project(formula.runId))).json();
+        assert.equal(meta.tools[0].name, 'ratio');
+        assert.equal(meta.versions.length, 4);
+        assert.equal(
+          (await (await fetch(base + project(join.runId) + '/boundary')).json()).features.length,
+          8,
+        );
+      },
+    );
+    await t.test('LISA writeback requires originating version, stores five fields and method', async () => {
+      const payload = { kind: 'lisa', study: result.id, correction: 'bh', alpha: 0.05 };
+      const saved = await post('regions/projects/' + next.runId, payload);
+      assert.equal(saved.fields.length, next.binding.fields.length + 5);
+      assert.equal(saved.fields.at(-5).key, saved.lisaKey);
+      assert.equal(saved.fields.at(-5).origin.options.seed, 42);
+      const r = await fetch(base + 'regions/projects/' + run.runId, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(r.status, 400);
+    });
+    await t.test('same codes with changed geometry are rejected', async () => {
+      await pool.query(
+        "UPDATE geocsv_research_units SET geom=ST_Translate(geom,0.001,0) WHERE run_id=$1 and unit_code='0'",
+        [next.runId],
+      );
+      const r = await fetch(base + 'regions/projects/' + run.runId, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'join', from: next.runId, keys: [key] }),
+      });
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, /几何边界差异 1/);
+    });
   },
 );

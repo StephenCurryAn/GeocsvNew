@@ -1,5 +1,8 @@
 import { Measure } from '../regions/Measure';
-import { MoranStudy } from '../regions/MoranStudy';
+import { Project } from '../Project';
+import { layout } from './model';
+import { lisaColors } from '../regions/lisaColors';
+import { MoranStudy, type Topic } from '../regions/MoranStudy';
 import { RegionalResult } from '../regions/Result';
 import type { Region } from '../regions/data';
 import type { ReactNode } from 'react';
@@ -101,7 +104,12 @@ export default function Workflow({
   const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
   const spatial = binding?.mode === 'spatial';
   const density = binding?.fields?.find((f) => f.label === '每百平方公里点位数');
-  const [panel, setPanel] = useState('');
+  const paramsUrl = new URLSearchParams(location.search);
+  const [data, openData] = useState(paramsUrl.has('data'));
+  const [topicKey, showTopic] = useState(binding?.project?.lisaKey ?? '');
+  const [preview, showPreview] = useState<Topic>();
+  const [savingTopic, writing] = useState(false);
+  const [panel, setPanel] = useState(paramsUrl.has('moran') ? 'moran' : '');
   const [doc, save] = useState(empty),
     [g, draw] = useState(() => {
       const graph = preset(binding?.generic ? (defaultPlan(binding.fields ?? []) ?? plan) : plan);
@@ -182,6 +190,7 @@ export default function Workflow({
             : []
         ).every(
           (k) =>
+            String(k) === '__selection' ||
             String(k) === '__all' ||
             binding?.fields?.some((f) => f.key === k) ||
             (!binding?.generic && Object.hasOwn(fields, k)),
@@ -203,11 +212,51 @@ export default function Workflow({
           request<{ turns: Turn[]; semantic: boolean; provider?: string }>(runId + '/dialogue'),
         ]);
         if (dead) return;
+        let seed = firstPlan.current;
+        const project = binding?.project;
+        if (!current.graph && project) {
+          const previous = project.graph === undefined ? await request<Document>(project.parent) : project;
+          if (dead) return;
+          if (previous.graph && compatible(previous.graph)) seed = previous.graph;
+          const lisa = binding.fields?.find(
+            (f) => f.key === project.lisaKey && f.origin?.version === project.version,
+          );
+          if (lisa && seed.nodes.length < 64) {
+            const parent = seed.nodes.find((n) => n.kind === 'source')!.id;
+            const field = lisa.origin!.options!.field;
+            const metric = binding.fields?.some((f) => f.key === field)
+              ? field
+              : branches(seed)[0]?.params.metric;
+            const sum = /^(个|条|次|人|户|件|批)$/.test(
+              binding.fields?.find((f) => f.key === metric)?.unit ?? '',
+            );
+            if (metric)
+              seed = layout({
+                nodes: [
+                  ...seed.nodes,
+                  {
+                    kind: 'pivot',
+                    id: 'lisa' + project.version,
+                    parent,
+                    x: 0,
+                    y: 0,
+                    params: {
+                      row: lisa.key as Plan['row'],
+                      col: '__all' as Plan['col'],
+                      metric: metric as Plan['metric'],
+                      stat: sum ? 'sum' : 'mean',
+                      k: 4,
+                    },
+                  },
+                ],
+              });
+          }
+        }
         const d =
           !current.graph && !presetId && binding?.generic && !fromStudio
             ? await request<Document>(
                 runId + '/execute',
-                { graph: firstPlan.current, revision: current.revision, target: 'all', mode: 'all' },
+                { graph: seed, revision: current.revision, target: 'all', mode: 'all' },
                 'POST',
               ).catch((e) => {
                 if (!dead) failed(e);
@@ -251,7 +300,10 @@ export default function Workflow({
             track(recent.focus);
             if (recent.a.node !== recent.b.node && d.outputs[recent.a.node]?.id === recent.a.artifact)
               setPair([recent.a.node, recent.b.node]);
-          } else select(first(graph));
+          } else
+            select(
+              branches(graph).find((x) => x.params.row === binding?.project?.lisaKey)?.id ?? first(graph),
+            );
           refit((f) => f + 1);
         }
         if (saved) tell('模板已绑定当前数据，运行或保存后写入本次流程');
@@ -439,6 +491,10 @@ export default function Workflow({
   function useBranch(p: Branch) {
     const codes = out[p.id]?.cells?.flatMap((c) => c.codes) ?? [];
     if (codes.length) {
+      const cluster = schema.find(
+        (f) => f.origin?.prop === 'cluster' && (p.params.row === f.key || p.params.col === f.key),
+      );
+      display(cluster?.key ?? '');
       select(p.id);
       go('map');
     }
@@ -490,14 +546,91 @@ export default function Workflow({
     brush([]);
     track(key);
   }
+  const topicField = schema.find((f) => f.key === topicKey);
+  const origin = topicField?.origin;
+  const topic =
+    preview ??
+    (origin
+      ? ({
+          label: origin.title ?? topicField!.label,
+          field: origin.options?.field,
+          weights: origin.options?.contiguity,
+          I: origin.globalI,
+          p: origin.globalP,
+          alpha: origin.alpha,
+          correction: origin.correction,
+          permutations: origin.options?.permutations,
+          clusters: Object.fromEntries(pack.rows.map((r) => [r.code, String(r[topicKey as Plan['row']])])),
+        } as Topic)
+      : undefined);
+  function display(k: string) {
+    showPreview(undefined);
+    showTopic(k);
+    brush([]);
+  }
+  async function branchSelection(codes: string[]) {
+    if (locked || !active || !codes.length) return;
+    if (g.nodes.length > 62) return fail('当前流程没有足够节点空间');
+    const filterId = 'sel' + crypto.randomUUID(),
+      pivotId = 'br' + crypto.randomUUID();
+    const domain = new Set(rows.map((u) => u.code));
+    codes = codes.filter((k) => domain.has(k));
+    if (!codes.length) return fail('选中单元不在当前分支中');
+    const next = layout({
+      nodes: [
+        ...g.nodes,
+        {
+          kind: 'filter',
+          parent: active.parent,
+          id: filterId,
+          x: 0,
+          y: 0,
+          params: { field: '__selection' as Plan['metric'], op: 'eq', value: codes.length, codes },
+        },
+        { ...active, id: pivotId, parent: filterId },
+      ],
+    });
+    wait('正在创建选区分支');
+    try {
+      const d = await request<Document>(
+        runId + '/execute',
+        { graph: next, revision: doc.revision, target: 'all', mode: 'all' },
+        'POST',
+      );
+      push([...undo, g]);
+      queue([]);
+      draw(next);
+      save(d);
+      brush([]);
+      select(pivotId);
+      refit((f) => f + 1);
+      tell('已创建选区分支 · ' + codes.length + ' 个单元');
+    } catch (e) {
+      failed(e);
+    } finally {
+      wait('');
+    }
+  }
   if (suspended) return null;
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
-      {panel === 'moran' && <MoranStudy runId={runId} close={() => setPanel('')} />}
-      {spatial && panel === 'measure' && <Measure prior={binding} from={runId} close={() => setPanel('')} />}
+      {panel === 'moran' && (
+        <MoranStudy
+          preview={(t) => {
+            go('map');
+            brush([]);
+            showPreview(t);
+          }}
+          runId={runId}
+          close={() => setPanel('')}
+        />
+      )}
+      {spatial && panel === 'measure' && (
+        <Measure prior={binding} from={binding?.project?.root ?? runId} close={() => setPanel('')} />
+      )}
       {panel && panel !== 'moran' && region && (
         <RegionalResult
-          runId={runId}
+          runId={binding?.project?.root ?? runId}
           region={region}
           focus={focus}
           initialPanel={panel}
@@ -505,7 +638,21 @@ export default function Workflow({
         />
       )}
       {tab === 'map' ? (
-        layers
+        data ? (
+          <Project
+            id={runId}
+            count={pack.rows.length}
+            binding={binding}
+            close={() => openData(false)}
+            showLisa={display}
+            onColor={(k) => {
+              display('');
+              drawView({ color: k as View['color'] });
+            }}
+          />
+        ) : (
+          layers
+        )
       ) : tab === 'flow' ? (
         <Inspector
           schema={schema}
@@ -546,6 +693,11 @@ export default function Workflow({
             ))}
           </nav>
           <div className="desk-gap" />
+          {tab === 'map' && (
+            <button aria-pressed={data} onClick={() => openData(!data)}>
+              研究数据
+            </button>
+          )}
           {tab === 'map' && <button onClick={() => setPanel('moran')}>空间集聚</button>}
           {spatial && <button onClick={() => setPanel('measure')}>调整测度</button>}
           {region && tab === 'flow' && (
@@ -589,8 +741,7 @@ export default function Workflow({
               title={title}
               region={region}
               measure={spatial ? binding?.plan : undefined}
-              runId={runId}
-
+              runId={binding?.project?.root ?? runId}
               locked={locked}
               select={select}
               change={change}
@@ -610,7 +761,7 @@ export default function Workflow({
               fit={fit}
             />
           )}
-          {tab === 'compare' && (
+          {ready && tab === 'compare' && (
             <BranchCompare
               schema={schema}
               pairIds={pair?.every((id) => branches(g).some((b) => b.id === id)) ? pair : undefined}
@@ -628,14 +779,29 @@ export default function Workflow({
           {tab === 'map' && (
             <div className="rs-canvas">
               <StudioMap
+                topic={topic}
                 schema={schema}
                 pack={pack}
                 dark={dark}
                 maps={maps}
-                view={view}
+                view={
+                  topic?.field && schema.some((f) => f.key === topic.field)
+                    ? { ...view, color: topic.field as View['color'] }
+                    : view
+                }
                 focus={focus}
-                selected={new Set(brushed.length ? brushed : result?.cells?.flatMap((c) => c.codes))}
-                group={group.size ? group : undefined}
+                selected={
+                  new Set(
+                    brushed.length
+                      ? brushed
+                      : topic
+                        ? filtered
+                          ? ids
+                          : undefined
+                        : result?.cells?.flatMap((c) => c.codes),
+                  )
+                }
+                group={brushed.length ? new Set(brushed) : !topic && group.size ? group : undefined}
                 onPick={(u) => pick(u.code)}
                 onBrush={(v) => {
                   brush(v);
@@ -654,7 +820,7 @@ export default function Workflow({
                     </button>
                   ))}
                 </div>
-                {region && (region.config.population || density) && (
+                {!topic && region && (region.config.population || density) && (
                   <div className="rs-seg">
                     {[
                       schema[0],
@@ -673,6 +839,56 @@ export default function Workflow({
                 )}
                 {brushed.length > 0 && <button onClick={() => brush([])}>框选 {brushed.length} ×</button>}
               </div>
+              {topic && (
+                <div className="pr-legend">
+                  <div>
+                    <b>{topic.label} · LISA</b>
+                    <button onClick={() => display('')} title="恢复指标地图">
+                      ×
+                    </button>
+                  </div>
+                  {view.solid && <small>高度 · {fieldInfo(view.height, schema)[0]}</small>}
+                  <small>
+                    全局 I {topic.I?.toFixed(4)} p {topic.p?.toFixed(4) ?? '—'}
+                  </small>
+                  <small>
+                    {topic.weights === 'rook' ? 'Rook' : 'Queen'} · {topic.permutations?.toLocaleString()} 次
+                    · {topic.correction === 'bh' ? 'BH 校正' : '未校正'} α {topic.alpha}
+                  </small>
+                  {Object.entries(lisaColors).map(([k, c]) => {
+                    const ids = pack.rows
+                      .filter((r) => (topic.clusters[r.code] ?? '缺测') === k)
+                      .map((r) => r.code);
+                    return ids.length ? (
+                      <button
+                        key={k}
+                        onClick={() => {
+                          brush(ids);
+                          track(ids[0]);
+                        }}
+                      >
+                        <i style={{ background: c }} />
+                        {k} {{ HH: '高–高', LL: '低–低', HL: '高–低', LH: '低–高' }[k]}
+                        <span>{ids.length}</span>
+                      </button>
+                    ) : null;
+                  })}
+                  {topic.save && (
+                    <button
+                      disabled={savingTopic}
+                      onClick={() => {
+                        writing(true);
+                        topic
+                          .save?.()
+                          .catch(failed)
+                          .finally(() => writing(false));
+                      }}
+                    >
+                      写入研究表 ↗
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {tab === 'history' && (
@@ -747,7 +963,10 @@ export default function Workflow({
                         <span>
                           格 {c.id} · n={c.codes.length}
                         </span>
-                        <b>{past.node.kind === 'pivot' && signed(c.value, past.node.params.metric)}</b>
+                        <b>
+                          {past.node.kind === 'pivot' &&
+                            signed(c.value, past.node.params.metric, schema, past.node.params.stat)}
+                        </b>
                       </div>
                     ))}
                     {past.output.flags && <p>预警格 {past.output.flags.join('、') || '无'}</p>}
@@ -776,7 +995,13 @@ export default function Workflow({
 
         {tab !== 'history' && active && (
           <Bottom
-            regional={!!region}
+            selected={brushed.length ? brushed : [focus.code]}
+            brush={(ids) => {
+              brush(ids);
+              if (ids.length) track(ids[0]);
+            }}
+            onBranch={branchSelection}
+            regional={!!region && !topic}
             inspector={tab === 'flow' && n.kind === 'pivot'}
             rows={rows}
             dark={dark}
@@ -786,11 +1011,24 @@ export default function Workflow({
             pick={pick}
             set={(params) => replace({ ...active, params })}
             branch={active.id}
-            choose={select}
+            choose={(id) => {
+              const step = choices.find((b) => b.id === id);
+              const cluster = schema.find(
+                (f) =>
+                  f.origin?.prop === 'cluster' &&
+                  step &&
+                  (f.key === step.params.row || f.key === step.params.col),
+              );
+              display(cluster?.key ?? '');
+              select(id);
+            }}
             options={choices.map((b) => ({
               id: b.id,
               label:
-                tag(b, g) + ' · ' + (region ? fieldInfo(b.params.metric, schema)[0] + ' · ' : '') + params(b),
+                tag(b, g) +
+                ' · ' +
+                (region ? fieldInfo(b.params.metric, schema)[0] + ' · ' : '') +
+                params(b, schema),
             }))}
             pending={!result}
           />

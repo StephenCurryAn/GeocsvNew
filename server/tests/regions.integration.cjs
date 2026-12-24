@@ -187,5 +187,33 @@ test(
       [2, 0],
     );
     assert.equal(strict.binding.summary.matched, 3);
+    await t.test(
+      'project categories conserve matched events and two sibling versions get unique numbers',
+      async () => {
+        const categorize = async (category) => {
+          const r = await fetch(base + '/projects/' + strict.runId, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: 'categories', categories: [category] }),
+          });
+          const result = await r.json();
+          assert.equal(r.status, 201, result.error);
+          const appended = result.fields.at(-1);
+          return {
+            version: appended.origin.version,
+            values: (await readUnits(result.runId)).map((row) => row[appended.key]),
+          };
+        };
+        const versions = await Promise.all(['clinic', 'school'].map(categorize));
+        assert.deepEqual(versions.map((v) => v.version).sort(), [2, 3]);
+        assert.deepEqual(
+          versions.map((v) => v.values),
+          [
+            [2, 0],
+            [0, 1],
+          ],
+        );
+      },
+    );
   },
 );

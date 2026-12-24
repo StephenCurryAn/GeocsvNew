@@ -1,3 +1,4 @@
+import { groupSummary as groupTitle } from './model';
 import { statLabels } from '../pivot';
 import { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { ArrowUp } from 'lucide-react';
@@ -80,7 +81,8 @@ type Props = {
 const engines = { rules: '本地规则', semantic: '本地 BGE', model: '云端模型' };
 
 type Evidence = { hits: Hit[]; channel: string; question: string; code: string; branch?: string };
-const value = (x: Side) => (x.value === null ? '未入样' : signed(x.value, x.params.metric));
+const value = (x: Side, schema: DataField[]) =>
+  x.value === null ? '未入样' : signed(x.value, x.params.metric, schema, x.params.stat);
 export function Copilot(p: Props) {
   const { runId, focus, turns, pack, g, outputs, selected, locked, ready, revision, input, compose, schema } =
     p;
@@ -254,8 +256,8 @@ export function Copilot(p: Props) {
               ['同组 n', t.a.n, t.b.n],
               [
                 t.a.params.stat === t.b.params.stat ? '组' + statLabels[t.b.params.stat] : '组统计值',
-                value(t.a),
-                value(t.b),
+                value(t.a, schema),
+                value(t.b, schema),
               ],
               [t.name, t.a.value === null ? '未入样' : '入样', t.b.value === null ? '未入样' : '入样'],
             ].map(([k, a, b]) => (
@@ -344,7 +346,7 @@ export function Copilot(p: Props) {
             <div>
               <button onClick={() => (method ? show(method) : open('知识资料'))}>{label} ↗</button>
               <strong>
-                {signed(focus[metric], metric)} {unit}
+                {signed(focus[metric], metric, schema)} {unit}
               </strong>
             </div>
             {cell && min && cell.codes.length < min && (
@@ -424,7 +426,13 @@ export function Copilot(p: Props) {
                 </button>
                 <p>
                   {focus.name}所在组{statLabels[active.params.stat]}{' '}
-                  {cell ? signed(cell.value, metric) + ' ' + unit + ' · n=' + cell.codes.length : '未入样'}
+                  {cell
+                    ? signed(cell.value, metric, schema, active.params.stat) +
+                      ' ' +
+                      (active.params.stat === 'count' ? '个' : unit) +
+                      ' · n=' +
+                      cell.codes.length.toLocaleString()
+                    : '未入样'}
                 </p>
               </>
             )}
@@ -447,13 +455,18 @@ export function Copilot(p: Props) {
             {active && (
               <div className="desk-branch">
                 <small>
-                  分支 {tag(active, g)} · {active.params.k} 分位
+                  分支 {tag(active, g)} · {groupTitle(active.params, schema)}
                 </small>
                 {cell && cell.codes.length > 1 && (
                   <p>
                     同组 {cell.codes.length} 个单元
                     {cell.codes.length > 1
-                      ? ' · ' + statLabels[active.params.stat] + ' ' + signed(cell.value, metric) + ' ' + unit
+                      ? ' · ' +
+                        statLabels[active.params.stat] +
+                        ' ' +
+                        signed(cell.value, metric, schema, active.params.stat) +
+                        ' ' +
+                        (active.params.stat === 'count' ? '个' : unit)
                       : ''}
                   </p>
                 )}

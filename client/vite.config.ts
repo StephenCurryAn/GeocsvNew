@@ -10,10 +10,10 @@ export default defineConfig({
     tailwindcss(), // 激活插件
   ],
   server: {
-    fs:{allow:[fileURLToPath(new URL('.',import.meta.url)),fileURLToPath(new URL('../server/src/modules/research/shared/grouping.ts',import.meta.url))]},
+    fs:{allow:[fileURLToPath(new URL('.',import.meta.url)),fileURLToPath(new URL('../server/src/modules/research/shared',import.meta.url))]},
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:3000',
+        target: process.env.RESEARCH_API || 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
     },

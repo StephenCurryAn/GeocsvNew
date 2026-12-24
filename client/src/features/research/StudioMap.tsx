@@ -15,7 +15,10 @@ import { Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
 import { scale, fieldInfo, signed, type DataField, type Pack, type View, type Unit } from './pivot';
 import './label.css';
 
+import { lisaColors } from './regions/lisaColors';
+import type { Topic } from './regions/MoranStudy';
 type MapProps = {
+  topic?: Topic;
   pack: Pack;
   schema?: DataField[];
   view: View;
@@ -200,7 +203,7 @@ function openMap(dark: boolean): StyleSpecification {
         type: 'symbol',
         filter: ['in', 'class', 'city', 'town', 'village', 'suburb'],
         layout: {
-          'text-field': ['coalesce', ['get', 'name:zh'], ['get', 'name']],
+          'text-field': ['coalesce', ['get', 'name:zh-Hans'], ['get', 'name:en'], ['get', 'name']],
           'text-size': 12,
           'text-font': ['Noto Sans Regular'],
           'text-padding': 16,
@@ -289,6 +292,11 @@ function createLayers(p: MapProps) {
   };
   const getFillColor = (f: Shape): Color => {
     const unit = units.get(f.properties.code)!;
+    if (p.topic) {
+      const k = p.topic.clusters[unit.code] ?? '缺测';
+      const fill = k === '不显著' && dark ? '#62778a' : (lisaColors[k] ?? '#635d59');
+      return rgb(fill, selected.size && !selected.has(unit.code) ? 66 : k === '不显著' ? 157 : 244);
+    }
     return selected.size && !selected.has(unit.code)
       ? dark
         ? [83, 121, 163, 56]
@@ -333,7 +341,7 @@ function createLayers(p: MapProps) {
     transitions: pack.bounds ? undefined : { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
       getElevation: [v.period, v.height, v.lift, v.solid, pack.rows],
-      getFillColor: [v.color, v.palette, v.grading, dark, selected, pack.rows],
+      getFillColor: [v.color, v.palette, v.grading, p.topic, dark, selected, pack.rows],
     },
   });
   const lines = pack.features.flatMap((f) => {
@@ -408,6 +416,7 @@ export function StudioMap(props: MapProps) {
       prev.pack !== props.pack ||
       prev.focus !== props.focus ||
       prev.group !== props.group ||
+      prev.topic !== props.topic ||
       prev.selected !== props.selected
     )
       overlay.setProps({ layers: createLayers(props) });
@@ -539,7 +548,7 @@ export function StudioMap(props: MapProps) {
       markers.forEach((m) => m.remove());
       const pack = state.current.pack;
       localLabels = pack.bounds
-        ? pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
+        ? pack.rows.slice(0, 500).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
         : [];
       markers = [...localLabels, ...(pack.bounds ? places : labels)].map(([name, lon, lat, cls]) => {
         const element = document.createElement('div');
@@ -556,7 +565,7 @@ export function StudioMap(props: MapProps) {
     const updateLabels = () => {
       const latest = state.current;
       const elevation = elevationModel(latest);
-      const byName = new Map(latest.pack.rows.map((u) => [u.name, u]));
+
       const center = map.getCenter();
       const viewport = new WebMercatorViewport({
         width: el.clientWidth,
@@ -568,11 +577,15 @@ export function StudioMap(props: MapProps) {
         bearing: map.getBearing(),
       });
       const occupied: number[][] = [];
-      for (let i = 0; i < markers.length; i++) {
+      const sparse = latest.pack.bounds && latest.pack.rows.length > 25 && map.getZoom() < 10.8;
+      const focusIndex = latest.pack.rows.findIndex((r) => r.code === latest.focus.code);
+      const order = markers.map((_, i) => i);
+      if (focusIndex > 0 && focusIndex < localLabels.length) order.unshift(...order.splice(focusIndex, 1));
+      for (const i of order) {
         const marker = markers[i],
           element = marker.getElement();
         const point = map.project(marker.getLngLat());
-        const local = i < localLabels.length ? byName.get(localLabels[i][0]) : undefined;
+        const local = i < localLabels.length ? latest.pack.rows[i] : undefined;
         const anchor = marker.getLngLat();
         let altitude = local ? elevation(local) : 0;
         if (!local && !latest.pack.bounds && !element.matches('.city,.sea')) {
@@ -594,16 +607,16 @@ export function StudioMap(props: MapProps) {
           dy = top[1] - ground[1];
         const x = point.x + dx,
           y = point.y + dy;
+        const radius = Math.max(32, ((element.firstElementChild as HTMLElement)?.offsetWidth || 0) / 2 + 10);
         const visible =
+          (!sparse || !local || local.code === latest.focus.code || (!latest.topic && i % 10 === 0)) &&
           (i < localLabels.length ||
             (latest.view.baseMap && (!latest.pack.bounds || latest.view.provider === 'local'))) &&
-          !occupied.some(
-            ([a, b]) => Math.abs(a - x) < (latest.pack.bounds ? 105 : 65) && Math.abs(b - y) < 26,
-          );
+          !occupied.some(([a, b, w]) => Math.abs(a - x) < radius + w && Math.abs(b - y) < 31);
         element.style.visibility = visible ? 'visible' : 'hidden';
         const text = element.firstElementChild as HTMLElement | null;
         if (text) text.style.transform = 'translate(' + dx + 'px,' + (dy - 2) + 'px)';
-        if (visible) occupied.push([x, y]);
+        if (visible) occupied.push([x, y, radius]);
       }
     };
     updateLabelsRef.current = updateLabels;
@@ -719,8 +732,9 @@ export function StudioMap(props: MapProps) {
         <div className="rs-tooltip" style={{ left: tip.x, top: tip.y }}>
           {[tip.u.county, tip.u.name].filter(Boolean).join(' · ')}
           <br />
+          {props.topic && <b>LISA · {props.topic.clusters[tip.u.code] ?? '缺测'} </b>}
           {fieldInfo(props.view.color, props.schema)[0]}{' '}
-          <b>{signed(tip.u[props.view.color], props.view.color)}</b>{' '}
+          <b>{signed(tip.u[props.view.color], props.view.color, props.schema)}</b>{' '}
           {Number.isFinite(tip.u[props.view.color]) ? fieldInfo(props.view.color, props.schema)[1] : ''}
         </div>
       )}
@@ -737,7 +751,7 @@ export function StudioMap(props: MapProps) {
         <button title="回到全市" onClick={reset}>
           <Crosshair />
         </button>
-        <button title="框选街镇代表点" className={brush ? 'on' : ''} onClick={() => setBrush(!brush)}>
+        <button title="框选单元代表点" className={brush ? 'on' : ''} onClick={() => setBrush(!brush)}>
           <Scan />
         </button>
       </div>

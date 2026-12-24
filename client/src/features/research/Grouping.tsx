@@ -184,8 +184,12 @@ export function Grouping({
           </option>
         ))}
       </select>
-      <button onClick={() => edit(plan)} className="rg-group-edit">
-        分组 · {groupSummary(plan)}
+      <button
+        disabled={groupSummary(plan, fields) === '按类别'}
+        onClick={() => edit(plan)}
+        className="rg-group-edit"
+      >
+        分组 · {groupSummary(plan, fields)}
       </button>
       {draft && (
         <Modal title="分析分组" close={() => edit(undefined)}>

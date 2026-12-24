@@ -10,6 +10,7 @@ export function Measure({
   prior,
   from,
   initial = {},
+  onDone,
   legacy,
 }: {
   close: () => void;
@@ -17,6 +18,7 @@ export function Measure({
   prior?: Binding;
   from?: string;
   initial?: Record<string, File>;
+  onDone?: (id: string) => void;
   legacy?: () => void;
 }) {
   const plan = tool?.definition ?? prior?.plan;
@@ -136,7 +138,8 @@ export function Measure({
       };
       data.append('config', JSON.stringify(options));
       const res = await api<{ runId: string }>('/measure', data);
-      location.assign(runUrl(res.runId));
+      if (onDone) onDone(res.runId);
+      else location.assign(runUrl(res.runId));
     } catch (e) {
       fail((e as Error).message);
       wait(false);

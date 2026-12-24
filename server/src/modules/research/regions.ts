@@ -8,6 +8,7 @@ import multer from 'multer';
 import Papa from 'papaparse';
 import { randomUUID } from 'node:crypto';
 import { researchLocalAccess } from './access';
+import { projects } from './projects';
 import { schemaForColumns } from './fieldSchema';
 
 type Row = Record<string, unknown>;
@@ -354,6 +355,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       next(e);
     }
   });
+  r.use(root + '/projects', projects(pool));
   const guard =
     (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
       try {
@@ -472,7 +474,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       res.json(
         (
           await pool.query(
-            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode,created_at FROM geocsv_research_runs WHERE status='succeeded' ORDER BY created_at DESC LIMIT 30`,
+            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode, (SELECT count(*)::int FROM geocsv_research_units WHERE run_id=r.id) AS n, binding->'project'->>'root' AS root, created_at FROM geocsv_research_runs r WHERE status='succeeded' ORDER BY created_at DESC LIMIT 30`,
           )
         ).rows,
       );

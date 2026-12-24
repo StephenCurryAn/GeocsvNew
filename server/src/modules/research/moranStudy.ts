@@ -1,3 +1,4 @@
+import { classify, type Local } from './lisa';
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import { spawn } from 'node:child_process';
@@ -162,7 +163,7 @@ export function createMoranStudy(pool: Pool, init: () => Promise<unknown>) {
         !['queen', 'rook'].includes(contiguity) ||
         !Number.isInteger(permutations) ||
         permutations < 0 ||
-        permutations > 999 ||
+        permutations > 9999 ||
         !Number.isInteger(seed) ||
         seed < 0 ||
         seed > 2147483647
@@ -182,7 +183,7 @@ export function createMoranStudy(pool: Pool, init: () => Promise<unknown>) {
       });
       const local = Array.isArray(result.local) ? (result.local as { id: string }[]) : [];
       const source = new Map(rows.map((row) => [row.id, row.metrics]));
-      result.local = local.map((row) => ({
+      result.local = classify(local as Local[], 0.05, 'raw').map((row) => ({
         ...row,
         name: String(source.get(row.id)?.name ?? row.id),
         value: source.get(row.id)?.[field] ?? null,

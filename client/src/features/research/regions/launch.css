@@ -1,0 +1,443 @@
+.research.rg-start {
+  display: block;
+  --surface: #f3f6f7;
+  --ink: #132f3d;
+  --secondary: #546b79;
+  --border: #dae3e7;
+  --accent: #006c71;
+  --mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, monospace;
+  background: linear-gradient(180deg, var(--panel) 10px, var(--surface) 55%);
+  font-family:
+    Inter, 'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', MiSans, 'Noto Sans SC', 'Microsoft YaHei UI',
+    sans-serif;
+}
+.research.rg-start.dark {
+  --surface: #09141e;
+  --panel: #101f2b;
+  --ink: #e8f3f7;
+  --secondary: #a3bbcb;
+  --border: #253b48;
+  --accent: #6ed7d1;
+}
+.research.rg-start :is(button, input, a, b) {
+  font-family: inherit;
+}
+.rg-start .rs-header {
+  border-color: var(--border);
+  height: 52px;
+  padding-inline: 2.2vw;
+}
+.rg-home {
+  width: min(1256px, 90vw);
+  margin: auto;
+  padding: clamp(32px, 6.3vh, 80px) 0 52px;
+  font-variant-numeric: tabular-nums;
+}
+.rg-home h1,
+.rg-home h2,
+.rg-home p {
+  margin: 0;
+}
+.rg-home h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-right: 16px;
+}
+.launch,
+.search-task,
+.rg-home .launch-drop,
+.rg-home .atlas-tasks button,
+.rg-home h2,
+.rg-home .atlas-pair article b {
+  display: flex;
+  align-items: center;
+}
+.launch {
+  gap: 14px;
+  position: relative;
+  z-index: 6;
+}
+.search-task,
+.rg-home .launch-drop {
+  height: 50px;
+  gap: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--secondary);
+  padding: 0 18px;
+  box-shadow: 0 2px 5px #10314706;
+}
+.search-task {
+  flex: 1;
+  position: relative;
+}
+.search-task:focus-within,
+.drop-active .search-task {
+  border-color: var(--accent);
+}
+.search-task input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  font-size: 14px;
+  color: var(--ink);
+}
+.search-task input::placeholder {
+  color: var(--secondary);
+  opacity: 0.82;
+}
+.search-task button {
+  color: var(--accent);
+  font-weight: 500;
+  padding: 5px 7px;
+}
+.rg-home .launch-drop {
+  padding: 0 22px;
+  background: #046b70;
+  color: white;
+  font-size: 14px;
+  border: none;
+}
+.rg-home .launch-drop:hover,
+.drop-active .launch-drop {
+  background: #0a8584;
+  color: white;
+}
+.task-list {
+  position: absolute;
+  left: 0;
+  top: 54px;
+  background: var(--panel);
+  width: 100%;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #12344720;
+  padding: 8px;
+  border: 1px solid var(--border);
+}
+.task-list button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 11px;
+}
+.atlas-tasks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 32px 0 42px;
+  border-block: 1px solid var(--border);
+  padding: 18px 0;
+}
+.rg-home .atlas-tasks button {
+  justify-content: flex-start;
+  gap: 20px;
+  padding: 8px 8% 8px 11%;
+  text-align: left;
+  color: var(--ink);
+  border-radius: 0;
+  background: transparent;
+}
+.rg-home .atlas-tasks button + button {
+  border-left: 1px solid var(--border);
+}
+.rg-home .atlas-tasks button:first-child {
+  padding-left: 3%;
+}
+.rg-home .atlas-tasks svg {
+  color: var(--accent);
+  flex-shrink: 0;
+  width: clamp(38px, 4vw, 60px);
+  height: 48px;
+  stroke-width: 1.15;
+  transition: transform 0.24s;
+}
+.atlas-tasks button:hover svg {
+  transform: translateY(-3px);
+}
+.atlas-tasks b {
+  font-size: 16px;
+  font-weight: 600;
+}
+.atlas-tasks span,
+.rg-home small,
+.atlas-list small {
+  font-size: 12px;
+  color: var(--secondary);
+  display: block;
+  font-weight: 400;
+}
+.atlas-tasks span {
+  margin-top: 4px;
+}
+.rg-home h2 {
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  justify-content: space-between;
+  font-weight: 600;
+  line-height: 26px;
+  margin-bottom: 16px;
+}
+.home-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 2.5fr) minmax(280px, 1fr);
+  gap: 3.6%;
+}
+.atlas-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.rg-home .atlas-pair button {
+  display: block;
+  overflow: hidden;
+  white-space: normal;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  text-align: left;
+  box-shadow: 0 4px 18px #142e4205;
+  transition: box-shadow 0.25s;
+}
+.rg-home .atlas-pair button:hover {
+  box-shadow: 0 8px 32px #102f4515;
+  color: var(--ink);
+}
+.plate {
+  position: relative;
+  overflow: hidden;
+  background: var(--inset);
+}
+.plate img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.43;
+  object-fit: cover;
+  transition: transform 0.6s;
+}
+.atlas-pair button:hover img {
+  transform: scale(1.045);
+}
+.plate span,
+.plate small {
+  position: absolute;
+  left: 20px;
+}
+.plate span {
+  top: 19px;
+  font:
+    600 11px 'Segoe UI',
+    sans-serif;
+  letter-spacing: 0.21em;
+  color: #1c4456;
+}
+.rg-home .plate small {
+  bottom: 18px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #163849;
+}
+.plate small:before {
+  content: '';
+  display: block;
+  height: 9px;
+  width: 9px;
+  background: #c83140;
+}
+.atlas-pair button + button .plate :is(span, small) {
+  color: #cbdde6;
+}
+.atlas-pair button + button .plate small:before {
+  width: 30px;
+  background: linear-gradient(90deg, #235aab, #6ee5df, #ff9340);
+}
+.atlas-pair article {
+  padding: 19px 21px;
+}
+.atlas-pair article small {
+  color: var(--accent);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-pair article b {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 7px 0 4px;
+  justify-content: space-between;
+}
+.atlas-pair article p {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.atlas-pair footer {
+  margin-top: 17px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 10.5px;
+  color: var(--secondary);
+}
+.home-panels aside h2 {
+  margin-bottom: 12px;
+}
+.home-panels aside h2 button {
+  font-size: 12px;
+  color: var(--secondary);
+  font-weight: 400;
+}
+.home-panels aside section > :is(button, a) {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  gap: 3px;
+  min-height: 47px;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.research .home-panels aside section > a {
+  color: var(--ink);
+}
+.research .home-panels aside section > a:hover {
+  color: var(--accent);
+}
+
+.research .rg-home .plate small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.rg-home .plate:first-child small {
+  gap: 7px;
+}
+.atlas-pair button:first-child .plate small {
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: #ffffffcc;
+}
+.rg-home .atlas-pair article footer {
+  font-size: 11px;
+}
+.rg-home .atlas-pair article small {
+  font-size: 12px;
+}
+.home-panels aside section > a b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.home-panels aside i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 10px;
+  vertical-align: middle;
+  background: #ce8c42;
+}
+.home-panels i[data-type='region'] {
+  background: #07868c;
+}
+.home-panels i[data-type='spatial'] {
+  background: #5381b5;
+}
+.home-panels aside a small {
+  flex: none;
+  font-size: 11.5px;
+}
+.home-panels aside section + section {
+  margin-top: 30px;
+}
+.home-panels aside section > button {
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 59px;
+}
+.home-panels aside b {
+  font-weight: 500;
+}
+.home-panels aside em {
+  font: 11px var(--mono);
+  color: var(--accent);
+  margin-left: 4px;
+}
+.rg-home aside :is(button, a):hover,
+.rg-home .atlas-tasks button:hover,
+.atlas-pair button:hover b {
+  color: var(--accent);
+}
+@media (max-width: 1110px) {
+  .home-panels {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+  .home-panels aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+  }
+  .home-panels aside section + section {
+    margin-top: 0;
+  }
+  .rg-home .atlas-tasks button {
+    padding-inline: 6%;
+    gap: 10px;
+  }
+}
+@media (max-width: 860px) {
+  .atlas-tasks {
+    grid-template-columns: 1fr 1fr;
+  }
+  .launch {
+    flex-wrap: wrap;
+  }
+  .launch h1 {
+    width: 100%;
+  }
+  .rg-home .atlas-tasks button:nth-child(odd) {
+    border: none;
+    padding-left: 0;
+  }
+  .rg-home .launch-drop {
+    padding: 0 12px;
+  }
+}
+@media (max-width: 635px) {
+  .home-panels aside,
+  .atlas-pair {
+    grid-template-columns: 1fr;
+  }
+  .search-task {
+    min-width: 100%;
+  }
+  .rg-start .rs-head-end a,
+  .atlas-tasks svg {
+    display: none;
+  }
+  .rg-home .atlas-tasks button {
+    white-space: normal;
+  }
+  .launch-drop {
+    width: 100%;
+  }
+}
+@media (max-height: 835px) and (min-width: 1111px) {
+  .rg-home {
+    padding-top: 32px;
+  }
+  .atlas-tasks {
+    margin: 22px 0 26px;
+    padding: 12px 0;
+  }
+  .plate img {
+    aspect-ratio: 1.65;
+  }
+  .home-panels aside section + section {
+    margin-top: 19px;
+  }
+  .home-panels aside section > button {
+    min-height: 51px;
+  }
+}

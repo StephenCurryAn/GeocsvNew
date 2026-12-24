@@ -135,7 +135,14 @@ export function Inspector({
             )}
           </>
         )}
-        {n.kind === 'filter' && (
+        {n.kind === 'filter' && n.params.codes && (
+          <>
+            <h4>空间选区 · {n.params.codes.length} 个单元</h4>
+            <p>{n.params.codes.slice(0, 10).join('、')}</p>
+            <button onClick={add}>基于选区新建透视</button>
+          </>
+        )}
+        {n.kind === 'filter' && !n.params.codes && (
           <>
             <h4>筛选条件</h4>
             <label>

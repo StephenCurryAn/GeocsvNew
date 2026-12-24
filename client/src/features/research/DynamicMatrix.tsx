@@ -1,4 +1,4 @@
-import { fieldInfo, groupAxis, aggregate, type Plan, type Unit, type DataField } from './pivot';
+import { fieldInfo, formatNumber, groupAxis, aggregate, type Plan, type Unit, type DataField } from './pivot';
 export function DynamicMatrix({
   rows,
   plan,
@@ -99,7 +99,7 @@ export function DynamicMatrix({
                             .map((u) => u.name)
                             .join('、')}
                         >
-                          <b>{Number(val.toFixed(3))}</b>
+                          <b>{formatNumber(val, { unit: unit(plan.metric), stat: plan.stat })}</b>
                           <small>n={items.length}</small>
                         </button>
                       ) : (

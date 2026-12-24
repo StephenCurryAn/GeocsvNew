@@ -1,3 +1,4 @@
+import { Scatter } from '../ScatterPlot';
 import { useState } from 'react';
 import { AgGridReact } from 'ag-grid-react';
 import { AllCommunityModule, themeQuartz, colorSchemeDark, type ColDef } from 'ag-grid-community';
@@ -7,6 +8,9 @@ import { DynamicMatrix } from '../DynamicMatrix';
 import { fields as builtins, metrics, type DataField, type Unit, type Plan } from '../pivot';
 type Props = {
   rows: Unit[];
+  selected: string[];
+  brush: (v: string[]) => void;
+  onBranch: (v: string[]) => void;
   dark: boolean;
   plan: Plan;
   fields: DataField[];
@@ -22,6 +26,9 @@ type Props = {
 };
 const night = themeQuartz.withPart(colorSchemeDark);
 export function Bottom({
+  selected,
+  brush,
+  onBranch,
   rows,
   dark,
   plan,
@@ -36,7 +43,8 @@ export function Bottom({
   regional,
   inspector,
 }: Props) {
-  const [details, detail] = useState(!!regional),
+  const [scatter, plot] = useState(false),
+    [details, detail] = useState(!!regional && !new URLSearchParams(location.search).has('lisa')),
     [closed, close] = useState(false);
   const schema = fields.length
     ? fields
@@ -52,7 +60,7 @@ export function Bottom({
         headerName: [f.label, f.unit].filter(Boolean).join(' · '),
         valueFormatter: ({ value }: { value: unknown }) =>
           typeof value === 'number'
-            ? value.toLocaleString('zh-CN', { maximumFractionDigits: 3 })
+            ? value.toLocaleString('zh-CN', { maximumFractionDigits: / p$/.test(f.label) ? 5 : 3 })
             : String(value ?? '—'),
       })),
   ];
@@ -60,12 +68,13 @@ export function Bottom({
     <section className={'rs-dock' + (closed ? ' closed' : '')}>
       <div className="rs-row rs-tabbar">
         <div>
-          {['交叉透视', '单元明细'].map((x, i) => (
+          {['交叉透视', '单元明细', '相关分析'].map((x, i) => (
             <button
               key={i}
-              className={details === !!i ? 'active' : ''}
+              className={(scatter ? i === 2 : +details === i) ? 'active' : ''}
               onClick={() => {
-                detail(!!i);
+                plot(i === 2);
+                detail(i === 1);
                 close(false);
               }}
             >
@@ -93,7 +102,25 @@ export function Bottom({
         </div>
       </div>
       {!closed &&
-        (details ? (
+        (scatter ? (
+          <Scatter
+            rows={rows}
+            selected={selected}
+            onSelect={brush}
+            onBranch={onBranch}
+            fields={schema
+              .filter((x) => !('type' in x) || x.type === 'number')
+              .map((x) => ({
+                ...x,
+                unit: x.unit ?? '',
+                denominator:
+                  fields.find((k) => k.key === x.key)?.origin?.denominator ??
+                  (/每百平方公里|^(路网|线网|路口)密度/.test(x.label) || /\/(100 )?km²/.test(x.unit ?? '')
+                    ? 'area'
+                    : undefined),
+              }))}
+          />
+        ) : details ? (
           <div style={{ flex: 1, minHeight: 0 }}>
             <AgGridReact<Unit>
               modules={[AllCommunityModule]}

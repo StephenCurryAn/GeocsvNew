@@ -1,0 +1,57 @@
+{
+  "点位数199": {
+    "field": "点位数",
+    "I": 0.01163262030444945,
+    "p": 0.225,
+    "raw": [],
+    "bh": []
+  },
+  "cat": "a92ba6a9-6a7c-4c3b-a270-cec0aba3009c",
+  "joined": "22ab2a90-d7cd-4018-ae17-3a7cccc247de",
+  "formula": "14e089bb-f7ab-4388-a258-94fc9b50d6d3",
+  "totals": [
+    89661,
+    6453,
+    637,
+    13
+  ],
+  "街道坑洞投诉199": {
+    "field": "街道坑洞投诉",
+    "I": 0.26721115589489386,
+    "p": 0.005,
+    "raw": [
+      "WEST TOWN",
+      "LOOP",
+      "NORTH CENTER",
+      "LINCOLN PARK",
+      "NEAR NORTH SIDE"
+    ],
+    "bh": []
+  },
+  "街道坑洞投诉9999": {
+    "field": "街道坑洞投诉",
+    "I": 0.26721115589489386,
+    "p": 0.0003,
+    "raw": [
+      "WEST TOWN",
+      "LOOP",
+      "LAKE VIEW",
+      "LINCOLN PARK",
+      "NEAR NORTH SIDE"
+    ],
+    "bh": [
+      "WEST TOWN",
+      "LOOP",
+      "LINCOLN PARK",
+      "NEAR NORTH SIDE"
+    ]
+  },
+  "study": "a303a8a5-04e2-4d75-9914-13a2349bad96",
+  "lisa": "cbe52668-85da-4f10-97f8-16f7aea7a686",
+  "HH": [
+    "WEST TOWN",
+    "LOOP",
+    "LINCOLN PARK",
+    "NEAR NORTH SIDE"
+  ]
+}

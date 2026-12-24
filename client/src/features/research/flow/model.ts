@@ -9,6 +9,7 @@ import {
 } from '../pivot.ts';
 export type Kind = 'source' | 'filter' | 'pivot' | 'diagnosis';
 export type Predicate = {
+  codes?: string[];
   field: Metric;
   op: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq';
   value: number | string;
@@ -53,7 +54,14 @@ export const ops = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', neq: '�
 export const statName = (p: Plan) => statLabels[p.stat];
 export const quant = (k: number) =>
   ['', '', '二', '三', '四', '五', '六', '七', '八', '九', '十'][k] + '分位';
-export function groupSummary(p: Plan) {
+export function groupSummary(p: Plan, schema: DataField[] = []) {
+  if (
+    [p.row, p.col].every(
+      (k) => String(k) === '__all' || schema.find((f) => f.key === k)?.type === 'category',
+    ) &&
+    [p.row, p.col].some((k) => String(k) !== '__all')
+  )
+    return '按类别';
   if (String(p.row) === '__all' && String(p.col) === '__all') return '全部';
   const a = p.rowBins?.method ?? 'quantile',
     b = p.colBins?.method ?? 'quantile';
@@ -66,6 +74,7 @@ export const params = (step: Step, schema?: DataField[]) => {
     case 'source':
       return '空间统计单元';
     case 'filter':
+      if (step.params.codes) return '选区 · ' + step.params.codes.length + ' 个单元';
       return (
         fieldInfo(step.params.field, schema)[0] +
         ' ' +
@@ -78,7 +87,7 @@ export const params = (step: Step, schema?: DataField[]) => {
     case 'diagnosis':
       return '小样本阈值 n < ' + step.params.min;
     case 'pivot':
-      return groupSummary(step.params) + ' · ' + statName(step.params);
+      return groupSummary(step.params, schema) + ' · ' + statName(step.params);
   }
 };
 export const id = () => 'n' + crypto.randomUUID().slice(0, 8);
@@ -140,10 +149,7 @@ export function layout(g: Graph): Graph {
     pos.set(n.id, { x: d * 308, y });
     return y;
   }
-  place(
-    g.nodes.find((n) => n.kind === 'source')!,
-    0,
-  );
+  place(g.nodes.find((n) => n.kind === 'source')!, 0);
   return { nodes: g.nodes.map((n) => ({ ...n, ...pos.get(n.id) })) };
 }
 export function preset(p: Plan = initial, mode: 'sensitivity' | 'median' | 'roads' = 'sensitivity'): Graph {

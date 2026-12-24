@@ -1,0 +1,272 @@
+.desk .pr-panel dialog.rg-modal {
+  width: min(588px, 94vw);
+}
+.desk .pr-panel a {
+  color: var(--accent);
+}
+.desk .pr-panel dialog main.pr-body input {
+  max-width: none;
+}
+.desk .pr-panel dialog main.pr-body input[type='checkbox'] {
+  flex: 0 0 16px;
+  min-width: 0;
+  width: 16px;
+  height: 16px;
+  position: static;
+  appearance: auto;
+}
+.desk .pr-panel summary,
+.desk .pr-panel button {
+  white-space: normal;
+}
+.desk .pr-panel details summary small {
+  flex-shrink: 0;
+}
+.desk .pr-panel details[open] a {
+  color: var(--accent);
+}
+.desk .pr-panel .pr-body select {
+  max-width: 100%;
+}
+.desk .pr-panel .pr-body label select {
+  width: calc(100% - 75px);
+}
+.desk .rs-dock:has(.rs-scatter) {
+  min-height: min(332px, 43vh);
+  overflow: auto;
+}
+.desk .rs-scatter {
+  min-height: 255px;
+}
+.pr-panel {
+  padding: 15px 14px 48px;
+  font-size: 13px;
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+}
+.pr-top,
+.pr-actions,
+.pr-panel summary,
+.pr-legend > div,
+.pr-legend > button,
+.pr-check,
+.pr-body label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.pr-top strong {
+  font-size: 15px;
+}
+.pr-panel button,
+.pr-panel a,
+.pr-legend > div button {
+  color: var(--accent);
+  font-size: 12px;
+}
+.pr-source {
+  margin: 20px 0 14px;
+  font-weight: 600;
+}
+.pr-panel small,
+.pr-legend small,
+.pr-body small {
+  display: block;
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.pr-actions {
+  margin-bottom: 18px;
+}
+.pr-actions button,
+.pr-chips button {
+  padding: 6px 9px;
+  background: var(--pale);
+  border-radius: 5px;
+}
+.pr-panel h4 {
+  font-size: 12px;
+  color: var(--secondary);
+  margin: 16px 0 5px;
+}
+.pr-panel details {
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.pr-panel summary {
+  cursor: pointer;
+  padding: 9px 0;
+  line-height: 1.4;
+}
+.pr-panel summary:before {
+  content: '›';
+  color: var(--muted);
+  font-size: 14px;
+}
+.pr-panel details[open] > summary:before {
+  transform: rotate(90deg);
+}
+.pr-panel summary:hover {
+  color: var(--accent);
+}
+.pr-panel summary small {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+.pr-panel details a,
+.pr-panel details button,
+.pr-panel details p {
+  display: block;
+  padding: 4px 0 8px;
+}
+.pr-panel details p {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.pr-legend {
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 14px #142f4821;
+  border-radius: 7px;
+  position: absolute;
+  bottom: 30px;
+  left: 14px;
+  z-index: 3;
+  padding: 12px 14px;
+  font-size: 12px;
+  min-width: 190px;
+  max-width: 260px;
+  font-variant-numeric: tabular-nums;
+}
+.pr-legend > button {
+  width: 100%;
+  padding: 5px 0;
+  justify-content: flex-start;
+}
+.pr-legend > button:first-of-type {
+  margin-top: 7px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.pr-legend i {
+  height: 11px;
+  width: 17px;
+  border-radius: 2px;
+}
+.pr-legend span,
+.pr-check small {
+  margin-left: auto;
+}
+.pr-legend > div button {
+  font-size: 18px;
+}
+.rg-modal main.pr-body {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pr-body input:not([type='checkbox']),
+.pr-body select {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 9px;
+  background: var(--panel);
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+  color: var(--ink);
+}
+.pr-body label.pr-check {
+  justify-content: flex-start;
+  padding: 7px 0;
+  cursor: pointer;
+}
+.pr-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.pr-choices button {
+  display: block;
+  text-align: left;
+  padding: 17px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.pr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.pr-body [role='alert'] {
+  color: #d45a3a;
+}
+.desk-tools {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 1420px) {
+  .desk-tools,
+  .desk-tools nav {
+    gap: 3px;
+  }
+  .desk-tools button {
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+}
+
+.pr-study > small,
+.pr-locals small {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.7;
+}
+.pr-study p {
+  color: var(--secondary);
+  line-height: 1.7;
+  padding: 7px 0;
+}
+.pr-locals h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 7px;
+}
+.pr-locals th,
+.pr-locals td {
+  font-variant-numeric: tabular-nums;
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+.pr-locals th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+.pr-locals :is(th, td):first-child {
+  text-align: left;
+  max-width: 147px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-locals .rg-pair {
+  gap: 8px;
+  font-size: 13px;
+}
+.desk .pr-panel .pr-body .pr-check {
+  justify-content: flex-start;
+  gap: 9px;
+}
+.desk .pr-panel .pr-body .pr-check input[type='checkbox'] {
+  margin: 0;
+  padding: 0;
+  height: 15px;
+  width: 15px;
+  flex: 0 0 15px;
+}

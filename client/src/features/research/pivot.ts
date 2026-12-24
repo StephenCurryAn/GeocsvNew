@@ -4,6 +4,8 @@ import {
   type Bins,
   type Statistic,
 } from '../../../../server/src/modules/research/shared/grouping.ts';
+import { formatNumber } from '../../../../server/src/modules/research/shared/numberFormat.ts';
+export { formatNumber };
 export {
   groupAxis,
   aggregate,
@@ -27,7 +29,35 @@ export const fields = new Proxy(builtin as Record<Metric, readonly [string, stri
     return typeof key === 'string' ? (target[key as Metric] ?? [key, '']) : undefined;
   },
 });
-export type DataField = { key: string; label: string; type: 'number' | 'category'; unit?: string };
+export type Origin = {
+  kind: string;
+  version: number;
+  parent: string;
+  from?: string;
+  key?: string;
+  column?: string;
+  code?: string;
+  title?: string;
+  digest?: string;
+  category?: string;
+  expression?: string;
+  inputs?: string[];
+  denominator?: string;
+  study?: string;
+  options?: { field: string; contiguity: string; permutations: number; seed: number };
+  alpha?: number;
+  correction?: string;
+  prop?: string;
+  globalI?: number;
+  globalP?: number;
+};
+export type DataField = {
+  origin?: Origin;
+  key: string;
+  label: string;
+  type: 'number' | 'category';
+  unit?: string;
+};
 export function fieldInfo(key: string, schema: DataField[] = []): [string, string] {
   if (key === '__all') return ['全部', ''];
   const f = schema.find((f) => f.key === key);
@@ -101,8 +131,8 @@ export const defaultView: View = {
   units: true,
 };
 export type Cell = { id: string; list: Unit[]; value: number };
-export const signed = (v: number, m: Metric) =>
-  !Number.isFinite(v) ? '—' : (v > 0 && m === 'shareChange' ? '+' : '') + v.toFixed(2);
+export const signed = (v: number, m: Metric, schema: DataField[] = [], stat?: string) =>
+  formatNumber(v, { unit: fieldInfo(m, schema)[1], stat, positiveSign: m === 'shareChange' });
 function dimension(rows: Unit[], key: Axis, k: number, b?: Bins) {
   const a = groupAxis(
     rows.map((r) => r[key]),
