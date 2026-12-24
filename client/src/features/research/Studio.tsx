@@ -1,3 +1,6 @@
+import { Start } from './regions/Start';
+import { RegionalResult } from './regions/Result';
+import type { Region } from './regions/data';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ConfigProvider, Drawer, Select, message } from 'antd';
 import {
@@ -102,6 +105,14 @@ async function requestRun(start = false): Promise<Run> {
   return json;
 }
 export default function Studio() {
+  const q = new URLSearchParams(location.search);
+  return !requested && !['example', 'atlas', 'flow', 'copilot', 'findings'].some((k) => q.has(k)) ? (
+    <Start />
+  ) : (
+    <AnalysisStudio />
+  );
+}
+function AnalysisStudio() {
   const [library, showLibrary] = useState(false);
   const { dark } = useWorkbenchAppearance();
   const [pack, setPack] = useState<Pack>(),
@@ -142,6 +153,7 @@ export default function Studio() {
           setPack({
             rows: next.rows,
             features: next.features,
+            regionId: next.binding?.mode === 'region' ? requested : undefined,
             version: requested,
             roads: next.binding?.roads !== 'osm' ? next.binding?.roads : undefined,
             bounds: next.binding?.boundary === 'town' ? undefined : bounds,
@@ -182,7 +194,7 @@ export default function Studio() {
           <button className="rs-primary" onClick={() => showLibrary(true)}>
             返回数据集库
           </button>
-          <a href="?studio">打开潍坊案例</a>
+          <a href="?studio&example">打开潍坊案例</a>
         </section>
         {library && <Library initial={run.binding} close={() => showLibrary(false)} />}
       </div>
@@ -210,11 +222,18 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const [plan, setPlan] = useState(initial),
     [view, setView] = useState<View>(() =>
       run.binding?.generic && numeric.length
-        ? { ...defaultView, color: numeric[0].key as View['color'], height: numeric[0].key as View['height'] }
+        ? {
+            ...defaultView,
+            points: run.binding.mode === 'region',
+            solid: run.binding.mode !== 'region',
+            color: numeric[0].key as View['color'],
+            height: numeric[0].key as View['height'],
+          }
         : defaultView,
     );
   const firstCode = seed.rows.find((u) => u.code === '370724113')?.code ?? seed.rows[0].code;
   const binding = run.binding;
+  const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
   const title = binding?.title || '潍坊市',
     years = binding?.years || [2018, 2020, 2023];
   const [scope, setScope] = useState<string[]>(),
@@ -227,11 +246,11 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     [active, highlight] = useState(false),
     [brush, frame] = useState<string[]>([]);
   const [left, openL] = useState(innerWidth >= 1000),
-    [right, openR] = useState(innerWidth >= 800),
+    [right, openR] = useState(!region && innerWidth >= 800),
     [bottom, openB] = useState(true);
   const [compare, split] = useState(false),
     [tab, setTab] = useState(0),
-    [drawer, open] = useState('');
+    [drawer, open] = useState(new URLSearchParams(location.search).has('findings') ? '场景应用' : '');
   const [saved, save] = useState<Finding[]>([]),
     [snapshot, restore] = useState<Finding>();
   const [maps] = useState(() => new Set<GLMap>());
@@ -255,17 +274,21 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const rows = pack.rows,
     focus = rows.find((u) => u.code === code) ?? rows[0];
   const data = useMemo(
-    () => ({ 3: pivot(rows, { ...plan, k: 3 }), 4: pivot(rows, { ...plan, k: 4 }) }),
+    () => ({
+      3: pivot(rows, { ...plan, k: 3 }),
+      4: pivot(rows, { ...plan, k: 4 }),
+      [plan.k]: pivot(rows, plan),
+    }),
     [rows, plan],
   );
-  const current = data[plan.k],
+  const current = data[plan.k as 3 | 4] ?? pivot(rows, plan),
     cell = current.cell(focus);
   const selections = useMemo(() => {
     const unit = rows.find((row) => row.code === code) ?? rows[0];
     const selection = (k: 3 | 4) =>
       new Set(brush.length ? brush : active ? data[k].cell(unit).list.map((u) => u.code) : []);
-    return { 3: selection(3), 4: selection(4) };
-  }, [brush, active, data, rows, code]);
+    return { 3: selection(3), 4: selection(4), [plan.k]: selection(plan.k as 3 | 4) };
+  }, [brush, active, data, rows, code, plan.k]);
   const [period, setPeriod] = useState(() => years.indexOf(Number(atlas)));
   const available = rows.every((r) => r.series?.length === 3);
   const time = immersive && !compare && available ? period : -1;
@@ -399,11 +422,24 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   }
   const list = brush.length ? rows.filter((u) => brush.includes(u.code)) : active ? cell.list : rows;
   function exportRows() {
+    const outputFields = binding?.fields?.length
+      ? binding.fields.filter((f) => f.label !== '区域名称')
+      : metrics.map((k) => ({ key: k, label: fields[k][0], unit: fields[k][1] }));
     const lines = [
-      ['街镇代码', '县区', '街镇', ...metrics.map((k) => fields[k].join(' / '))],
+      [
+        '单元编码',
+        '县区',
+        '单元名称',
+        ...outputFields.map((f) => [f.label, f.unit].filter(Boolean).join(' / ')),
+      ],
       ...list
         .filter((u) => (u.name + u.county).includes(search))
-        .map((u) => [u.code, u.county, u.name, ...metrics.map((k) => u[k])]),
+        .map((u) => [
+          u.code,
+          u.county,
+          u.name,
+          ...outputFields.map((f) => u[f.key as keyof typeof fields] ?? ''),
+        ]),
     ];
     const file = new Blob(
       [
@@ -426,7 +462,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     );
     const a = document.createElement('a');
     a.href = URL.createObjectURL(file);
-    a.download = title + '形态-' + runRef.slice(0, 8) + '.csv';
+    a.download = title + '-指标-' + runRef.slice(0, 8) + '.csv';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -447,7 +483,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   };
   const calculate = () => {
     if (requested && !binding) {
-      location.assign('?studio');
+      location.assign('?studio&example');
       return;
     }
     if (binding) {
@@ -475,9 +511,11 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     : snapshot
       ? '本地发现'
       : run.rows
-        ? binding?.mode === 'join'
-          ? '挂接结果'
-          : '实算结果'
+        ? region
+          ? '区域统计'
+          : binding?.mode === 'join'
+            ? '挂接结果'
+            : '实算结果'
         : '指标快照';
   const layers =
     left && !immersive ? (
@@ -491,6 +529,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             <PanelLeft />
           </button>
         </div>
+        {region && run.runId && <RegionalResult region={region} runId={run.runId} focus={focus} />}
         <div className="rs-section">
           {(
             [
@@ -498,18 +537,28 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
               ['baseMap', '道路与行政边界', Route],
               ['labels', '地理注记', MapIcon],
             ] as const
-          ).map(([key, name, Icon]) => (
-            <button
-              className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
-              key={key}
-              onClick={() => draw({ [key]: !view[key] })}
-            >
-              <Icon />
-              {name}
-              {key === 'units' && <small>{rows.length}</small>}
-              {view[key] ? <Eye /> : <EyeOff />}
+          )
+            .filter(([key]) => key !== 'baseMap' || !region)
+            .map(([key, name, Icon]) => (
+              <button
+                className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
+                key={key}
+                onClick={() => draw({ [key]: !view[key] })}
+              >
+                <Icon />
+                {name}
+                {key === 'units' && <small>{rows.length}</small>}
+                {view[key] ? <Eye /> : <EyeOff />}
+              </button>
+            ))}
+          {region && (
+            <button className="rs-layer" onClick={() => draw({ points: !view.points })}>
+              <Crosshair />
+              已归属点位{' '}
+              <small>{region.summary.matched > 30000 ? '前 3 万条' : region.summary.matched || 0}</small>
+              {view.points ? <Eye /> : <EyeOff />}
             </button>
-          ))}
+          )}
           {pack.roads && (
             <button
               className="rs-layer"
@@ -522,43 +571,47 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
         </div>
         <div className="rs-section">
           <h3>视觉映射</h3>
-          <label>
-            高度字段
-            {binding?.generic ? (
-              <select
-                value={view.height}
-                aria-label="高度字段"
-                onChange={(e) => draw({ height: e.target.value as View['height'] })}
-              >
-                {numeric.map((f) => (
-                  <option key={f.key} value={f.key}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <Field
-                label="高度字段"
-                value={view.height}
-                items={axes}
-                onChange={(height) => draw({ height })}
+          {view.solid && (
+            <>
+              <label>
+                高度字段
+                {binding?.generic ? (
+                  <select
+                    value={view.height}
+                    aria-label="高度字段"
+                    onChange={(e) => draw({ height: e.target.value as View['height'] })}
+                  >
+                    {numeric.map((f) => (
+                      <option key={f.key} value={f.key}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Field
+                    label="高度字段"
+                    value={view.height}
+                    items={axes}
+                    onChange={(height) => draw({ height })}
+                  />
+                )}
+              </label>
+              <div className="rs-row">
+                <span title="高度按全市最大值归一化，仅用于指标比较，不代表实际建筑高度">高度倍率</span>
+                <b>{(view.lift / 100).toFixed(1)} ×</b>
+              </div>
+              <input
+                aria-label="高度倍率"
+                type="range"
+                min="0"
+                max="200"
+                step="10"
+                value={view.lift}
+                disabled={!view.solid}
+                onChange={(e) => draw({ lift: +e.target.value })}
               />
-            )}
-          </label>
-          <div className="rs-row">
-            <span title="高度按全市最大值归一化，仅用于指标比较，不代表实际建筑高度">高度倍率</span>
-            <b>{(view.lift / 100).toFixed(1)} ×</b>
-          </div>
-          <input
-            aria-label="高度倍率"
-            type="range"
-            min="0"
-            max="200"
-            step="10"
-            value={view.lift}
-            disabled={!view.solid}
-            onChange={(e) => draw({ lift: +e.target.value })}
-          />
+            </>
+          )}
           <label>
             颜色字段
             {binding?.generic ? (
@@ -591,19 +644,52 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
               {view.palette === 'sea' ? '海蓝' : '暖橙'}
             </button>
           </div>
+          <label>
+            地图分级
+            <select
+              aria-label="地图分级"
+              value={view.grading?.method || 'default'}
+              onChange={(e) =>
+                draw({
+                  grading:
+                    e.target.value === 'default'
+                      ? undefined
+                      : { method: e.target.value as 'equal' | 'quantile', k: view.grading?.k ?? 5 },
+                })
+              }
+            >
+              <option value="default">默认</option>
+              <option value="equal">等距</option>
+              <option value="quantile">分位数</option>
+            </select>
+          </label>
+          {view.grading && (
+            <label>
+              地图档数
+              <select
+                aria-label="地图档数"
+                value={view.grading.k}
+                onChange={(e) => draw({ grading: { ...view.grading!, k: +e.target.value } })}
+              >
+                {[2, 3, 4, 5].map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="rs-palette">
             {mapScale.colors.map((c) => (
               <i key={c} style={{ background: c }} />
             ))}
           </div>
           <div className="rs-ticks">
-            {view.color === 'shareChange'
+            {!view.grading && view.color === 'shareChange'
               ? ['下降', '0', '+1', '+2', '+4', '>4'].map((s) => <small key={s}>{s}</small>)
               : mapScale.cuts.map((s, i) => <small key={i}>{s?.toFixed(2)}</small>)}
           </div>
           <small>
             {fieldInfo(view.color, binding?.fields).filter(Boolean).join(' · ')}
-            {view.color === 'shareChange' ? '' : ' · 五分位'}
+            {view.color === 'shareChange' && !view.grading ? '' : ' · ' + mapScale.colors.length + ' 档'}
           </small>
         </div>
         <div className="rs-section rs-links">
@@ -611,7 +697,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           <button onClick={() => open('数据集库')}>
             数据集库 <small>导入与绑定</small>
           </button>
-          <button onClick={() => open('形态测度')}>指标与模型</button>
+          {!binding?.generic && <button onClick={() => open('形态测度')}>指标与模型</button>}
           <button
             onClick={() => {
               openR(true);
@@ -621,6 +707,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             知识资料
           </button>
           <button onClick={info}>口径与血缘</button>
+          {region && <button onClick={exportRows}>导出区域指标 CSV</button>}
         </div>
         {!binding?.generic && (
           <div className="rs-run">
@@ -681,7 +768,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             GeoCSV
           </div>
           <nav>
-            <button onClick={() => open('开始')}>开始</button>
+            <button onClick={() => location.assign('?studio')}>开始</button>
             <button className="active" onClick={() => open('')}>
               场景工作台
             </button>
@@ -692,7 +779,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           </div>
           <div className="rs-head-end">
             {' '}
-            <button className="rs-import" onClick={() => open('数据集库')}>
+            <button className="rs-import" onClick={() => open('导入数据')}>
               导入数据
             </button>
             <span className="rs-state">
@@ -1042,7 +1129,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             </>
           )}
         </div>
-        {drawer === '数据集库' && <Library initial={binding} close={() => open('')} />}
+        {drawer === '数据集库' && <Library initial={region ? undefined : binding} close={() => open('')} />}
         <Drawer
           title={drawer}
           size={435}
@@ -1050,16 +1137,22 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           onClose={() => open('')}
           rootClassName="rs-drawer"
         >
+          {drawer === '导入数据' && (
+            <>
+              <a href="?studio&new">按区域统计点位</a>
+              <button onClick={() => open('数据集库')}>源数据计算或 CSV 挂接</button>
+            </>
+          )}
           {drawer === '开始' && (
             <>
               <h3>城市形态与建成空间演变</h3>
               <p>
                 {title} · {seed.rows.length} 个单元
               </p>
-              <a href="?studio">打开默认分析</a>
+              <a href="?studio&example">打开默认分析</a>
               <button onClick={() => open('数据集库')}>选择数据与绑定角色</button>
               <button onClick={() => launchTemplates()}>分析工作流与模板</button>
-              <a href="./">进入原始数据与通用分析工作台 ↗</a>
+              <a href="?legacy">进入原始数据与通用分析工作台 ↗</a>
             </>
           )}
           {drawer === '场景应用' && (
@@ -1075,7 +1168,8 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                     reopen(s);
                   }}
                 >
-                  {s.rows.find((u) => u.code === s.code)?.name} · {s.plan.k} 分位 · {s.date}
+                  {s.rows.find((u) => u.code === s.code)?.name} ·{' '}
+                  {s.plan.rowBins || s.plan.colBins ? '自选分组' : s.plan.k + ' 分位'} · {s.date}
                 </button>
               ))}
               <button onClick={home}>返回最新分析</button>
@@ -1139,12 +1233,18 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
               {binding ? (
                 <>
                   <p>
-                    {binding.mode === 'join'
-                      ? '指标来自 CSV 编码挂接，未重算原始栅格。'
-                      : '三期共同有效像元，建成类别 ' +
-                        binding.built +
-                        '，排除类别 ' +
-                        (binding.excluded.join('、') || '无')}
+                    {region
+                      ? '点位按区域归属，歧义单列。' +
+                        (region.config.point.id
+                          ? '按编号 ' + region.config.point.id + ' 去重。'
+                          : '每条记录计一次。') +
+                        (region.config.population ? '点位数 ÷ 人口 × ' + region.config.per : '')
+                      : binding.mode === 'join'
+                        ? '指标来自 CSV 编码挂接，未重算原始栅格。'
+                        : '三期共同有效像元，建成类别 ' +
+                          binding.built +
+                          '，排除类别 ' +
+                          (binding.excluded.join('、') || '无')}
                   </p>
                   {binding.refs?.map((a) => (
                     <p key={a.id}>

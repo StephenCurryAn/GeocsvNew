@@ -20,6 +20,10 @@ $previousAssets = Join-Path $root '..\11-dataset-library\.research-assets'
 if (!$env:RESEARCH_ASSETS -and (Test-Path -LiteralPath $previousAssets)) {
     $env:RESEARCH_ASSETS = (Resolve-Path -LiteralPath $previousAssets).Path
 }
+$previousModel = Join-Path $root '..\14-spatial-evidence\.tmp\bge'
+if (!$env:RESEARCH_BGE_DIR -and (Test-Path -LiteralPath $previousModel)) {
+    $env:RESEARCH_BGE_DIR = (Resolve-Path -LiteralPath $previousModel).Path
+}
 $node = (Get-Command node).Source
 Push-Location $root
 try {

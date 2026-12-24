@@ -1,3 +1,4 @@
+import { statLabels } from '../pivot';
 import { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Select } from 'antd';
@@ -130,9 +131,9 @@ export function Copilot(p: Props) {
       ? schema.length
         ? [
             {
-              title: active.params.k === 3 ? '改成四分位' : '改成三分位',
+              title: active.params.k === 5 ? '改成四分位' : '改成五分位',
               why: '重新分组',
-              question: active.params.k === 3 ? '改成四分位' : '改成三分位',
+              question: active.params.k === 5 ? '改成四分位' : '改成五分位',
             },
             {
               title: active.params.stat === 'mean' ? '改用中位数' : '改用均值',
@@ -252,11 +253,7 @@ export function Copilot(p: Props) {
               ['入样单元', t.a.count, t.b.count],
               ['同组 n', t.a.n, t.b.n],
               [
-                t.a.params.stat === t.b.params.stat
-                  ? t.b.params.stat === 'mean'
-                    ? '组均值'
-                    : '组中位数'
-                  : '组统计值',
+                t.a.params.stat === t.b.params.stat ? '组' + statLabels[t.b.params.stat] : '组统计值',
                 value(t.a),
                 value(t.b),
               ],
@@ -426,7 +423,7 @@ export function Copilot(p: Props) {
                   实算结果 · 分支 {tag(active, g)} · #{out.id.slice(0, 6)}
                 </button>
                 <p>
-                  {focus.name}所在组{active.params.stat === 'mean' ? '均值' : '中位数'}{' '}
+                  {focus.name}所在组{statLabels[active.params.stat]}{' '}
                   {cell ? signed(cell.value, metric) + ' ' + unit + ' · n=' + cell.codes.length : '未入样'}
                 </p>
               </>
@@ -456,11 +453,7 @@ export function Copilot(p: Props) {
                   <p>
                     同组 {cell.codes.length} 个单元
                     {cell.codes.length > 1
-                      ? ' · ' +
-                        (active.params.stat === 'mean' ? '均值 ' : '中位数 ') +
-                        signed(cell.value, metric) +
-                        ' ' +
-                        unit
+                      ? ' · ' + statLabels[active.params.stat] + ' ' + signed(cell.value, metric) + ' ' + unit
                       : ''}
                   </p>
                 )}

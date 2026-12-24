@@ -1,4 +1,4 @@
-import { fieldInfo, type DataField, initial, type Metric, type Plan } from '../pivot.ts';
+import { statLabels, fieldInfo, type DataField, initial, type Metric, type Plan } from '../pivot.ts';
 export type Kind = 'source' | 'filter' | 'pivot' | 'diagnosis';
 export type Predicate = {
   field: Metric;
@@ -42,8 +42,17 @@ export type Template = { id: string; name: string; graph: Graph; createdAt: stri
 export type Branch = Step & { kind: 'pivot' };
 export const names = { source: '输入数据', filter: '样本筛选', pivot: '交叉透视', diagnosis: '样本诊断' };
 export const ops = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', neq: '≠' };
-export const statName = (p: Plan) => (p.stat === 'mean' ? '均值' : '中位数');
-export const quant = (k: number) => (k === 3 ? '三分位' : '四分位');
+export const statName = (p: Plan) => statLabels[p.stat];
+export const quant = (k: number) =>
+  ['', '', '二', '三', '四', '五', '六', '七', '八', '九', '十'][k] + '分位';
+export function groupSummary(p: Plan) {
+  if (String(p.row) === '__all' && String(p.col) === '__all') return '全部';
+  const a = p.rowBins?.method ?? 'quantile',
+    b = p.colBins?.method ?? 'quantile';
+  if (a === 'manual' || b === 'manual') return '自定义';
+  if (a !== b) return p.k + ' 档混合';
+  return a === 'equal' ? p.k + ' 档等距' : quant(p.k);
+}
 export const params = (step: Step, schema?: DataField[]) => {
   switch (step.kind) {
     case 'source':
@@ -61,7 +70,7 @@ export const params = (step: Step, schema?: DataField[]) => {
     case 'diagnosis':
       return '小样本阈值 n < ' + step.params.min;
     case 'pivot':
-      return quant(step.params.k) + ' · ' + statName(step.params);
+      return groupSummary(step.params) + ' · ' + statName(step.params);
   }
 };
 export const id = () => 'n' + crypto.randomUUID().slice(0, 8);

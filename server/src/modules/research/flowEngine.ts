@@ -1,3 +1,4 @@
+import { groupAxis, aggregate, statLabels, validBins } from './shared/grouping';
 import { availableFields, type DataField } from './fieldSchema';
 import { randomUUID } from 'node:crypto';
 export type Metric = string;
@@ -84,16 +85,19 @@ export function validateGraph(raw: unknown, extra?: DataField[]): Graph {
         fail('筛选参数无效');
     } else if (n.kind === 'pivot') {
       if (
-        !keys(p, ['row', 'col', 'metric', 'k', 'stat']) ||
-        !metric(p.row) ||
-        !metric(p.col) ||
-        p.row === 'shareChange' ||
-        p.col === 'shareChange' ||
-        p.row === p.col ||
+        !keys(p, ['row', 'col', 'metric', 'k', 'stat', 'rowBins', 'colBins']) ||
+        (!metric(p.row) && p.row !== '__all') ||
+        (!metric(p.col) && p.col !== '__all') ||
+        (p.row === p.col && p.row !== '__all') ||
+        (p.rowBins !== undefined && !validBins(p.rowBins)) ||
+        (p.colBins !== undefined && !validBins(p.colBins)) ||
         !metric(p.metric) ||
         field(p.metric)?.type === 'category' ||
-        ![3, 4].includes(p.k) ||
-        !['mean', 'median'].includes(p.stat)
+        !Number.isInteger(p.k) ||
+        p.k < 2 ||
+        p.k > 10 ||
+        typeof p.stat !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(statLabels, p.stat)
       )
         fail('透视参数无效');
     } else if (n.kind === 'diagnosis') {
@@ -126,34 +130,6 @@ export function validateGraph(raw: unknown, extra?: DataField[]): Graph {
     })),
   };
 }
-function dimension(rows: Row[], key: Metric, k: number) {
-  if (rows.some((r) => typeof r[key] === 'string')) {
-    const labels = [
-      ...new Set(
-        rows
-          .map((r) => r[key])
-          .filter((v) => v !== null && v !== undefined && v !== '')
-          .map(String),
-      ),
-    ].sort();
-    const ids = new Map(labels.map((v, i) => [v, i + 1]));
-    return (v: unknown) => (v === null || v === undefined ? -1 : (ids.get(String(v)) ?? -1));
-  }
-  const dynamic = key.startsWith('extra_');
-  const nums = rows
-    .map((r) => r[key])
-    .filter((v) => Number.isFinite(v) && (dynamic || v > 0))
-    .sort((a, b) => a - b);
-  const cuts = [
-    ...new Set(
-      Array.from({ length: k - 1 }, (_, i) => nums[Math.floor(((i + 1) * (nums.length - 1)) / k)]).filter(
-        (x) => x < nums[nums.length - 1],
-      ),
-    ),
-  ];
-  return (v: number) =>
-    !Number.isFinite(v) ? -1 : !dynamic && v === 0 ? 0 : 1 + cuts.filter((c) => v > c).length;
-}
 export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
   const createdAt = new Date().toISOString(),
     id = randomUUID();
@@ -183,8 +159,18 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
   }
   if (n.kind === 'pivot') {
     const p = n.params,
-      y = dimension(selected, p.row, p.k),
-      x = dimension(selected, p.col, p.k);
+      y = groupAxis(
+        selected.map((r) => r[p.row]),
+        p.row,
+        p.k,
+        p.rowBins,
+      ).idx,
+      x = groupAxis(
+        selected.map((r) => r[p.col]),
+        p.col,
+        p.k,
+        p.colBins,
+      ).idx;
     const groups = new Map<string, Row[]>();
     for (const r of selected) {
       const yi = y(r[p.row as Metric]),
@@ -197,13 +183,8 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
     const cells = [...groups]
       .map(([id, items]) => {
         items.sort((a, b) => b[p.metric as Metric] - a[p.metric as Metric] || a.code.localeCompare(b.code));
-        const v = items.map((r) => r[p.metric as Metric]).filter(Number.isFinite),
-          len = v.length;
-        const value = !len
-          ? NaN
-          : p.stat === 'mean'
-            ? v.reduce((a, b) => a + b, 0) / len
-            : (v[Math.floor(len / 2)] + v[Math.floor((len - 1) / 2)]) / 2;
+        const v = items.map((r) => r[p.metric as Metric]).filter(Number.isFinite);
+        const value = aggregate(v, p.stat);
         return { id, value, codes: items.map((r) => r.code) };
       })
       .filter((c) => Number.isFinite(c.value))

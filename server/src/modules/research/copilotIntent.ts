@@ -1,3 +1,4 @@
+import { statLabels, type Statistic, type Bins } from './shared/grouping';
 import { getLLMClient, isLLMConfigured } from '../../integrations/llm/client';
 import { type Metric, type Axis } from './flowEngine';
 import { availableFields, type DataField } from './fieldSchema';
@@ -5,14 +6,22 @@ import { semanticIntent } from './copilotSemantic';
 
 export type Intent = {
   action: 'branch' | 'compare' | 'explain' | 'top';
-  patch?: { k?: 3 | 4; stat?: 'mean' | 'median'; row?: Axis; col?: Axis; metric?: Metric };
+  patch?: { k?: number; stat?: Statistic; row?: Axis; col?: Axis; metric?: Metric };
   filter?: { field: Metric; op: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq'; value: number | string };
   clearFilters?: boolean;
   min?: number;
   base?: string;
   other?: string;
 };
-export type Current = { k: 3 | 4; stat: 'mean' | 'median'; row: Axis; col: Axis; metric: Metric };
+export type Current = {
+  k: number;
+  rowBins?: Bins;
+  colBins?: Bins;
+  stat: Statistic;
+  row: Axis;
+  col: Axis;
+  metric: Metric;
+};
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const member = (v: unknown, list: readonly string[]) => typeof v === 'string' && list.includes(v);
@@ -34,8 +43,8 @@ export function validIntent(v: unknown, extra?: DataField[]): v is Intent {
       !record(p) ||
       !Object.keys(p).length ||
       !keys(p, ['k', 'stat', 'row', 'col', 'metric']) ||
-      (p.k !== undefined && p.k !== 3 && p.k !== 4) ||
-      (p.stat !== undefined && !member(p.stat, ['mean', 'median'])) ||
+      (p.k !== undefined && (typeof p.k !== 'number' || !Number.isInteger(p.k) || p.k < 2 || p.k > 10)) ||
+      (p.stat !== undefined && !member(p.stat, Object.keys(statLabels))) ||
       (p.row !== undefined && !exists(p.row)) ||
       (p.col !== undefined && !exists(p.col)) ||
       (p.metric !== undefined && !exists(p.metric, true)) ||
@@ -102,12 +111,7 @@ export function ruleIntent(question: string): Intent | null {
     )?.length || 0) > 1
   )
     return fail();
-  if (
-    /(?:五|六|七|八|九|十|[5-9])(?:分位|等分|档|组)|方差|众数|最大值|标准差|总和|汇总求和|随机|分层抽样|显著性/.test(
-      q,
-    )
-  )
-    return fail();
+  if (/方差|众数|标准差|随机|分层抽样|显著性/.test(q)) return fail();
   if ((q.match(/-?\d+(?:\.\d+)?/g)?.length ?? 0) > 1 && /低于|高于|下限|上限|阈值/.test(q)) return fail();
   if (fields.filter(([re]) => re.test(q)).length > 1 && /低于|高于|大于|小于|下限|上限|阈值/.test(q))
     return fail();
@@ -136,13 +140,21 @@ export function ruleIntent(question: string): Intent | null {
   if (/最高组|最大组|排名第一|最高的组/.test(q)) return { action: 'top', ...(base ? { base } : {}) };
   const intent: Intent = { action: 'branch', ...(base ? { base } : {}) };
   const patch: NonNullable<Intent['patch']> = {};
-  if (/^(?:按|切成|分成|分|改成|换成|用)?[34]组$/.test(q)) patch.k = q.includes('4') ? 4 : 3;
-  if (/三分位|三档|3档/.test(q) && /四分位|四档|4档/.test(q)) return fail();
-  if (/三分位|三档|3档/.test(q)) patch.k = 3;
-  if (/四分位|四档|4档/.test(q)) patch.k = 4;
-  if (/中位数/.test(q) && /均值|平均值/.test(q)) return fail();
-  if (/中位数/.test(q)) patch.stat = 'median';
-  if (/均值|平均值/.test(q)) patch.stat = 'mean';
+  const bins = [...q.matchAll(/(\d+|[一二三四五六七八九十]+)(?:分位|档|等分|组)/g)];
+  if (bins.length > 1) return fail();
+  if (bins.length) {
+    const b = bins[0][1];
+    patch.k = Number(b) || '零一二三四五六七八九十'.indexOf(b);
+    if (patch.k < 2 || patch.k > 10) return fail();
+  }
+  const stats = Object.entries(statLabels).filter(
+    ([, name]) =>
+      q.includes(name) ||
+      (name === '均值' && q.includes('平均值')) ||
+      (name === '合计' && /总和|求和/.test(q)),
+  );
+  if (stats.length > 1) return fail();
+  if (stats.length) patch.stat = stats[0][0] as Statistic;
   const roles = [
     ...q.matchAll(
       /(行维度|列维度|统计指标|统计值|行|列)\s*(?:改成|改为|设为|设置为|选择|用|为|[:：])?\s*([^，,、；;并]+?)(?=行维度|列维度|统计指标|统计值|[，,、；;并]|$)/g,
@@ -205,7 +217,9 @@ export function dynamicIntent(q: string, schema: DataField[]): Intent | null {
   const matched = schema.filter((f) => q.includes(f.label) || q.includes(f.key));
   if (
     !matched.length &&
-    /^(?:改成|换成|改用|用)?(?:三分位|四分位|中位数|均值|平均值)(?:，比较同组成员)?[。？]?$/.test(q.trim())
+    /^(?:改成|换成|改用|用)?(?:(?:[二三四五六七八九十]|10|[2-9])(?:分位|档|组)|中位数|均值|平均值|最小值|最大值|合计|求和|有效数)(?:，比较同组成员)?[。？]?$/.test(
+      q.trim(),
+    )
   )
     return ruleIntent(q);
   if (!matched.length && /^(?:对比|比较|解释|最高组|定位最高组)/.test(q)) {
@@ -301,7 +315,7 @@ export async function planIntent(
           {
             role: 'system',
             content:
-              '解析工作流请求。返回扁平 JSON 对象，如 {"action":"branch","patch":{"stat":"median","k":4}}，不要加 intent 外层。过滤与改参统一使用 branch。字段值仅用 fields 中的 key。action 为 branch/compare/explain/top。patch 可包含 k(3/4),stat(mean/median),row/col/metric，字段必须来自提供的 fields，metric 仅数值字段。filter 包含 field、op(gt/gte/lt/lte/eq/neq)、value，分类字段仅用 eq/neq。clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
+              '解析工作流请求。返回扁平 JSON 对象，如 {"action":"branch","patch":{"stat":"median","k":4}}，不要加 intent 外层。过滤与改参统一使用 branch。字段值仅用 fields 中的 key。action 为 branch/compare/explain/top。patch 可包含 k(2至10),stat(mean/median/min/max/sum/count),row/col/metric，字段必须来自提供的 fields，metric 仅数值字段。filter 包含 field、op(gt/gte/lt/lte/eq/neq)、value，分类字段仅用 eq/neq。clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
           },
           { role: 'user', content: JSON.stringify({ question, current, fields: availableFields(extra) }) },
         ],

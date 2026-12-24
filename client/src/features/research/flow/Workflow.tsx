@@ -1,3 +1,5 @@
+import { RegionalResult } from '../regions/Result';
+import type { Region } from '../regions/data';
 import type { ReactNode } from 'react';
 import type { Map as GLMap } from 'maplibre-gl';
 import { StudioMap } from '../StudioMap';
@@ -94,8 +96,26 @@ export default function Workflow({
   onTrack: track,
 }: Props) {
   const { dark } = useWorkbenchAppearance();
+  const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
+  const [panel, setPanel] = useState('');
   const [doc, save] = useState(empty),
-    [g, draw] = useState(() => preset(binding?.generic ? (defaultPlan(binding.fields ?? []) ?? plan) : plan)),
+    [g, draw] = useState(() => {
+      const graph = preset(binding?.generic ? (defaultPlan(binding.fields ?? []) ?? plan) : plan);
+      if (region && binding?.fields) {
+        const f = binding.fields;
+        for (const [i, b] of branches(graph).entries()) {
+          b.params = {
+            ...b.params,
+            k: 4,
+            row: f.find((field) => field.label === '区域面积')!.key as Plan['row'],
+            col: '__all' as Plan['col'],
+            metric: (i && region.config.population ? f[2].key : f[0].key) as Plan['metric'],
+            stat: i ? 'mean' : 'sum',
+          };
+        }
+      }
+      return graph;
+    }),
     [selected, select] = useState('pivot0');
   const [undo, push] = useState<Graph[]>([]),
     [redo, queue] = useState<Graph[]>([]),
@@ -147,7 +167,10 @@ export default function Workflow({
             ? [n.params.row, n.params.col, n.params.metric]
             : []
         ).every(
-          (k) => binding?.fields?.some((f) => f.key === k) || (!binding?.generic && Object.hasOwn(fields, k)),
+          (k) =>
+            String(k) === '__all' ||
+            binding?.fields?.some((f) => f.key === k) ||
+            (!binding?.generic && Object.hasOwn(fields, k)),
         ),
       );
     },
@@ -443,6 +466,15 @@ export default function Workflow({
   if (suspended) return null;
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
+      {panel && region && (
+        <RegionalResult
+          runId={runId}
+          region={region}
+          focus={focus}
+          initialPanel={panel}
+          close={() => setPanel('')}
+        />
+      )}
       {tab === 'map' ? (
         layers
       ) : tab === 'flow' ? (
@@ -461,7 +493,7 @@ export default function Workflow({
           run={execute}
           add={() => create(add(g, n, n.kind === 'pivot' ? 'diagnosis' : 'pivot'))}
           apply={useBranch}
-          data={() => leave(() => library(true))}
+          data={() => leave(() => (region ? setPanel('rerun') : library(true)))}
           drop={() =>
             confirm({
               text:
@@ -483,6 +515,12 @@ export default function Workflow({
             ))}
           </nav>
           <div className="desk-gap" />
+          {region && tab === 'flow' && (
+            <>
+              <button onClick={() => setPanel('rerun')}>输入与重算</button>
+              <button onClick={() => setPanel('tool')}>存为工具</button>
+            </>
+          )}
           {tab === 'flow' && <button onClick={() => show(true)}>模板</button>}
           <button aria-pressed={tab === 'history'} onClick={() => go(tab === 'history' ? 'map' : 'history')}>
             运行记录
@@ -516,6 +554,8 @@ export default function Workflow({
               selected={n.id}
               pack={pack}
               title={title}
+              region={region}
+              prepare={() => setPanel('tool')}
               locked={locked}
               select={select}
               change={change}
@@ -579,9 +619,26 @@ export default function Workflow({
                     </button>
                   ))}
                 </div>
+                {region?.config.population && (
+                  <div className="rs-seg">
+                    {[schema[0], schema[2]].map((field, i) => (
+                      <button
+                        key={field.key}
+                        className={view.color === field.key ? 'on' : ''}
+                        onClick={() =>
+                          drawView({ color: field.key as View['color'], height: field.key as View['height'] })
+                        }
+                      >
+                        {i ? field.label : '点位总数'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {brushed.length > 0 && <button onClick={() => brush([])}>框选 {brushed.length} ×</button>}
               </div>
-              <div className="rs-credit">© OpenStreetMap · DataV.GeoAtlas</div>
+              <div className="rs-credit">
+                {region ? '用户输入 · WGS 84' : '© OpenStreetMap · DataV.GeoAtlas'}
+              </div>
             </div>
           )}
           {tab === 'history' && (
@@ -685,6 +742,8 @@ export default function Workflow({
 
         {tab !== 'history' && active && (
           <Bottom
+            regional={!!region}
+            inspector={tab === 'flow' && n.kind === 'pivot'}
             rows={rows}
             dark={dark}
             plan={active.params}
@@ -694,7 +753,11 @@ export default function Workflow({
             set={(params) => replace({ ...active, params })}
             branch={active.id}
             choose={select}
-            options={choices.map((b) => ({ id: b.id, label: tag(b, g) + ' · ' + params(b) }))}
+            options={choices.map((b) => ({
+              id: b.id,
+              label:
+                tag(b, g) + ' · ' + (region ? fieldInfo(b.params.metric, schema)[0] + ' · ' : '') + params(b),
+            }))}
             pending={!result}
           />
         )}

@@ -1,3 +1,15 @@
+import {
+  aggregate,
+  groupAxis,
+  type Bins,
+  type Statistic,
+} from '../../../../server/src/modules/research/shared/grouping.ts';
+export {
+  groupAxis,
+  aggregate,
+  statLabels,
+  type Bins,
+} from '../../../../server/src/modules/research/shared/grouping.ts';
 const builtin = {
   base: ['建成占比', '%'],
   edge: ['建成边缘密度', 'm/ha'],
@@ -15,6 +27,7 @@ export const fields = new Proxy(builtin as Record<Metric, readonly [string, stri
 });
 export type DataField = { key: string; label: string; type: 'number' | 'category'; unit?: string };
 export function fieldInfo(key: string, schema: DataField[] = []): [string, string] {
+  if (key === '__all') return ['全部', ''];
   const f = schema.find((f) => f.key === key);
   if (f) return [f.label, f.unit || ''];
   return fields[key as BuiltinMetric] ? [...fields[key as BuiltinMetric]] : [key, ''];
@@ -22,12 +35,12 @@ export function fieldInfo(key: string, schema: DataField[] = []): [string, strin
 export function defaultPlan(schema: DataField[]): Plan | null {
   const numbers = schema.filter((f) => f.type === 'number'),
     axes = schema.filter((f) => f.key !== 'shareChange');
-  if (!numbers.length || axes.length < 2) return null;
+  if (!numbers.length || !axes.length) return null;
   return {
     k: 3,
     stat: 'mean',
     row: axes[0].key as Axis,
-    col: axes[1].key as Axis,
+    col: (axes[1]?.key ?? '__all') as Axis,
     metric: numbers[0].key as Metric,
   };
 }
@@ -44,12 +57,21 @@ export type Unit = Record<Metric, number> & {
 };
 export type Pack = {
   bounds?: number[];
+  regionId?: string;
   roads?: string;
   rows: Unit[];
   features: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon, { code: string }>[];
   version: string;
 };
-export type Plan = { k: 3 | 4; stat: 'mean' | 'median'; row: Axis; col: Axis; metric: Metric };
+export type Plan = {
+  k: number;
+  stat: Statistic;
+  rowBins?: Bins;
+  colBins?: Bins;
+  row: Axis;
+  col: Axis;
+  metric: Metric;
+};
 export const initial: Plan = { k: 3, stat: 'mean', row: 'base', col: 'edge', metric: 'shareChange' };
 export type View = {
   height: Axis;
@@ -62,6 +84,8 @@ export type View = {
   baseMap: boolean;
   units: boolean;
   network?: boolean;
+  points?: boolean;
+  grading?: { method: 'equal' | 'quantile'; k: number };
 };
 export const defaultView: View = {
   height: 'base',
@@ -76,34 +100,19 @@ export const defaultView: View = {
 export type Cell = { id: string; list: Unit[]; value: number };
 export const signed = (v: number, m: Metric) =>
   !Number.isFinite(v) ? '—' : (v > 0 && m === 'shareChange' ? '+' : '') + v.toFixed(2);
-function dimension(rows: Unit[], key: Axis, k: number) {
-  const numbers = rows
-    .map((u) => u[key])
-    .filter((v) => v > 0)
-    .sort((a, b) => a - b);
-  const cuts = [
-    ...new Set(
-      Array.from(
-        { length: k - 1 },
-        (_, i) => numbers[Math.floor(((i + 1) * (numbers.length - 1)) / k)],
-      ).filter((x) => x < numbers.at(-1)!),
-    ),
-  ];
-  const idx = (v: number) => (!Number.isFinite(v) ? -1 : v === 0 ? 0 : 1 + cuts.filter((c) => v > c).length);
-  const ids = [...new Set(rows.map((u) => idx(u[key])))].sort((a, b) => a - b);
-  const range = (i: number, precision = 2) =>
-    i < 0
-      ? '缺测'
-      : i === 0
-        ? '0'
-        : (i === 1 ? '0' : cuts[i - 2].toFixed(precision)) +
-          ' – ' +
-          (cuts[i - 1] ?? numbers.at(-1)!).toFixed(precision);
-  return { idx, ids, range, cuts };
+function dimension(rows: Unit[], key: Axis, k: number, b?: Bins) {
+  const a = groupAxis(
+    rows.map((r) => r[key]),
+    key,
+    k,
+    b,
+  );
+  if (a.counts.has(-1)) a.ids.unshift(-1);
+  return a;
 }
 export function pivot(rows: Unit[], p: Plan) {
-  const y = dimension(rows, p.row, p.k),
-    x = dimension(rows, p.col, p.k);
+  const y = dimension(rows, p.row, p.k, p.rowBins),
+    x = dimension(rows, p.col, p.k, p.colBins);
   const id = (u: Unit) => y.idx(u[p.row]) + '-' + x.idx(u[p.col]);
   const cells = new Map<string, Cell>();
   for (const u of rows) {
@@ -113,13 +122,8 @@ export function pivot(rows: Unit[], p: Plan) {
   }
   for (const c of cells.values()) {
     c.list.sort((a, b) => b[p.metric] - a[p.metric] || a.code.localeCompare(b.code));
-    const v = c.list.map((u) => u[p.metric]).filter(Number.isFinite),
-      n = v.length;
-    c.value = !n
-      ? NaN
-      : p.stat === 'mean'
-        ? v.reduce((a, b) => a + b, 0) / n
-        : (v[Math.floor(n / 2)] + v[Math.floor((n - 1) / 2)]) / 2;
+    const v = c.list.map((u) => u[p.metric]).filter(Number.isFinite);
+    c.value = aggregate(v, p.stat);
   }
   const ranking = [...cells.values()]
     .filter((c) => Number.isFinite(c.value))
@@ -134,6 +138,24 @@ export const schemes = {
 export function scale(rows: Unit[], v: View) {
   const colors = schemes[v.palette],
     change = v.color === 'shareChange';
+  if (v.grading || (!change && v.period === undefined && String(v.color).startsWith('extra_'))) {
+    const cuts = groupAxis(
+      rows.map((u) => u[v.color]),
+      v.color,
+      v.grading?.k ?? 5,
+      { zero: false, method: v.grading?.method ?? 'quantile' },
+    ).cuts;
+    const ramp = Array.from(
+      { length: cuts.length + 1 },
+      (_, i) => colors[1 + Math.round((i * 4) / Math.max(1, cuts.length))],
+    );
+    return {
+      cuts,
+      colors: ramp,
+      hex: (u: Unit) =>
+        Number.isFinite(u[v.color]) ? ramp[cuts.filter((c) => u[v.color] > c).length] : '#9aa7b5',
+    };
+  }
   const vals = rows
     .map((u) => u[v.color])
     .filter(Number.isFinite)

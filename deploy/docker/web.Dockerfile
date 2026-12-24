@@ -3,6 +3,7 @@ WORKDIR /app/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY client/ ./
+COPY server/src/modules/research/shared/grouping.ts /app/server/src/modules/research/shared/grouping.ts
 ARG VITE_PROTOMAPS_API_KEY
 ENV VITE_PROTOMAPS_API_KEY=$VITE_PROTOMAPS_API_KEY
 RUN npm run build

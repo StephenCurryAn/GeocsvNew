@@ -8,6 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { catalogRouter, assetSchema, bind } from './catalog';
 import { researchLocalAccess } from './access';
+import { createRegionsRouter } from './regions';
 
 // One database lock protects the active run across application instances.
 const LOCK = 918403210;
@@ -33,6 +34,7 @@ export function createResearchRouter(pool: Pool) {
   router.use(evidenceRouter(pool, init));
   router.use(catalogRouter(pool, init));
   router.use(createFlowRouter(pool, init));
+  router.use(createRegionsRouter(pool, init));
   const latest = async (runId?: string) => {
     await init();
     const client = await pool.connect();

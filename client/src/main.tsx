@@ -6,7 +6,8 @@ import WorkbenchTheme from './layouts/WorkbenchTheme';
 import { AnalysisWorkspaceProvider } from './features/analysis/components/AnalysisWorkspace';
 
 const ResearchStudio = lazy(() => import('./features/research/Studio'));
-const research = new URLSearchParams(location.search).has('studio');
+const query = new URLSearchParams(location.search);
+const research = query.has('studio') || (location.pathname==='/' && !location.search);
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
         <WorkbenchTheme>

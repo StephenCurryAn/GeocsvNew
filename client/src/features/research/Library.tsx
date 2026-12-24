@@ -1,3 +1,4 @@
+import type { Region } from './regions/data';
 import { useEffect, useRef, useState } from 'react';
 import {
   Layers,
@@ -34,7 +35,11 @@ type Asset = {
 };
 export type Binding = {
   title: string;
-  mode: 'compute' | 'join';
+  mode: 'compute' | 'join' | 'region';
+  config?: Region['config'];
+  summary?: Region['summary'];
+  categories?: string[];
+  plan?: Region['plan'];
   boundary: string;
   code: string;
   name: string;
@@ -379,8 +384,12 @@ export function Library({
             <a key={r.id} href={urlFor(r.id)}>
               <b>{r.binding.title}</b>
               <span>
-                {r.binding.mode === 'join' ? '指标挂接' : '形态计算'} · {r.binding.years[0]} —{' '}
-                {r.binding.years[2]}
+                {r.binding.mode === 'region'
+                  ? '区域统计'
+                  : r.binding.mode === 'join'
+                    ? '指标挂接'
+                    : '形态计算'}
+                {r.binding.years && ' · ' + r.binding.years[0] + ' — ' + r.binding.years[2]}
               </span>
               <small>
                 {new Date(r.date).toLocaleString()} ·{' '}

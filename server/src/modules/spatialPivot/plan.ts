@@ -71,6 +71,9 @@ export const parseSpatialPivotSpec = (value: unknown): SpatialPivotSpec => {
   return spec;
 };
 
+export const pointInAreaPredicate = (includeBoundary: boolean) =>
+  includeBoundary ? 'ST_Covers' : 'ST_ContainsProperly';
+
 // Bound JSONB keys are values, never SQL identifiers. Geometry predicates are whitelisted.
 export const buildSpatialPivotQuery = (spec: SpatialPivotSpec) => ({
   text: `
@@ -81,7 +84,7 @@ export const buildSpatialPivotQuery = (spec: SpatialPivotSpec) => ({
     FROM spatial_features t
     LEFT JOIN spatial_features p
       ON p.file_id = $2 AND t.geom && p.geom
-     AND ${spec.boundaryPolicy === 'include' ? 'ST_Covers' : 'ST_ContainsProperly'}(t.geom, p.geom)
+     AND ${pointInAreaPredicate(spec.boundaryPolicy === 'include')}(t.geom, p.geom)
     WHERE t.file_id = $1
     GROUP BY t.id, label, category
     ORDER BY t.id, category NULLS FIRST`,

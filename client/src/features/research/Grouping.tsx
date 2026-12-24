@@ -1,0 +1,231 @@
+import { groupSummary } from './flow/model';
+import { useState } from 'react';
+import { Modal } from './regions/Setup';
+import {
+  statLabels,
+  groupAxis,
+  fieldInfo,
+  metrics,
+  type Unit,
+  type Plan,
+  type DataField,
+  type Bins,
+} from './pivot';
+const all = '__all';
+function Binning({
+  values,
+  field,
+  k,
+  kind,
+  b,
+  set,
+}: {
+  values: unknown[];
+  field: string;
+  k: number;
+  kind: string;
+  b?: Bins;
+  set: (b?: Bins) => void;
+}) {
+  const axis = groupAxis(values, field, k, b);
+  const [draft, input] = useState(b?.cuts?.join(', ') ?? '');
+  const parse = (s: string) =>
+    s
+      .trim()
+      .split(/[，,、\s]+/)
+      .map(Number);
+  const ok = (s: string) =>
+    !!s.trim() &&
+    parse(s).length < 10 &&
+    parse(s).every((x, i, a) => Number.isFinite(x) && (!i || x > a[i - 1]));
+  const { nums, zero, counts, cuts } = axis;
+  if (field === all || axis.categories.length)
+    return (
+      <p>
+        {kind} · {field === all ? '全部汇总' : axis.categories.length + ' 个类别，按原值分组'}
+      </p>
+    );
+  const lo = nums[0],
+    hi = nums[nums.length - 1];
+  const buckets = Array.from({ length: 28 }, () => 0);
+  for (const x of nums) buckets[Math.min(27, Math.floor(((x - lo) / (hi - lo || 1)) * 28))]++;
+  return (
+    <section>
+      <div className="rg-pair">
+        <label>
+          {kind}的分组方式
+          <select
+            aria-label={kind + '分级方法'}
+            value={b?.method || 'quantile'}
+            onChange={(e) => {
+              const method = e.target.value as Bins['method'];
+              const manual = cuts.length ? cuts : [lo ?? 0];
+              input(manual.join(', '));
+              set({ zero, method, ...(method === 'manual' ? { cuts: manual } : {}) });
+            }}
+          >
+            <option value="quantile">分位数</option>
+            <option value="equal">等距</option>
+            <option value="manual">自定义阈值</option>
+          </select>
+        </label>
+        <label className="rg-check">
+          <input type="checkbox" checked={zero} onChange={(e) => set({ ...b, zero: e.target.checked })} />
+          零值单列
+        </label>
+      </div>
+      {b?.method === 'manual' && (
+        <label className="rg-field">
+          切点 · 递增排列，用逗号分开
+          <input
+            aria-label={kind + '阈值'}
+            value={draft}
+            required
+            pattern={ok(draft) ? undefined : 'a^'}
+            onChange={(e) => {
+              input(e.target.value);
+              if (ok(e.target.value)) set({ ...b, cuts: parse(e.target.value) });
+            }}
+          />
+        </label>
+      )}
+      {nums.length > 0 && (
+        <div className="rg-chart">
+          {buckets.map((n, i) => (
+            <i title={n + ' 个'} key={i} style={{ height: (100 * n) / Math.max(...buckets) + '%' }} />
+          ))}
+          {cuts.map(
+            (x) =>
+              hi > lo &&
+              x <= hi &&
+              x >= lo && <b key={x} style={{ left: ((x - lo) / (hi - lo)) * 100 + '%' }} title={String(x)} />,
+          )}
+        </div>
+      )}
+      <div className="rg-binlist">
+        {Array.from({ length: cuts.length + 1 }, (_, i) => i + 1).map((id) => (
+          <span key={id} title={axis.range(id, 16)}>
+            {axis.range(id, 3)} <b>n={counts.get(id) || 0}</b>
+          </span>
+        ))}
+        {zero && <span>零值 {counts.get(0) || 0}</span>}
+        <span>缺测 {counts.get(-1) || 0}</span>
+      </div>
+    </section>
+  );
+}
+export function Grouping({
+  rows,
+  fields = [],
+  plan,
+  set,
+  compact = false,
+}: {
+  rows: Unit[];
+  fields?: DataField[];
+  plan: Plan;
+  set: (p: Plan) => void;
+  compact?: boolean;
+}) {
+  const [draft, edit] = useState<Plan>();
+  const options = fields.length ? fields.map((f) => f.key) : metrics;
+  const label = (k: string) => fieldInfo(k, fields)[0];
+
+  return (
+    <div className={'rg-group' + (compact ? ' compact' : '')}>
+      {(['row', 'col', 'metric'] as const).map((role, i) => (
+        <label key={role}>
+          {['行', '列', '值'][i]}
+          <select
+            aria-label={'透视' + ['行', '列', '值'][i]}
+            value={plan[role]}
+            onChange={(e) => {
+              const key = e.target.value;
+              const next = { ...plan, [role]: key };
+              if (role !== 'metric') {
+                const other = role === 'row' ? 'col' : 'row';
+                delete next[role === 'row' ? 'rowBins' : 'colBins'];
+                if (key !== all && key === plan[other]) {
+                  next[other] = plan[role];
+                  delete next[other === 'row' ? 'rowBins' : 'colBins'];
+                }
+              }
+              set(next);
+            }}
+          >
+            {role !== 'metric' && <option value={all}>全部</option>}
+            {options
+              .filter((k) => role !== 'metric' || fields.find((f) => f.key === k)?.type !== 'category')
+              .map((k) => (
+                <option key={k} value={k}>
+                  {label(k)}
+                </option>
+              ))}
+          </select>
+        </label>
+      ))}
+      <select
+        aria-label="统计方式"
+        value={plan.stat}
+        onChange={(e) => set({ ...plan, stat: e.target.value as Plan['stat'] })}
+      >
+        {Object.entries(statLabels).map(([k, s]) => (
+          <option value={k} key={k}>
+            {s}
+          </option>
+        ))}
+      </select>
+      <button onClick={() => edit(plan)} className="rg-group-edit">
+        分组 · {groupSummary(plan)}
+      </button>
+      {draft && (
+        <Modal title="分析分组" close={() => edit(undefined)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              set(draft);
+              edit(undefined);
+            }}
+          >
+            <main>
+              <label className="rg-field">
+                分位或等距的目标档数
+                <select
+                  aria-label="目标档数"
+                  value={draft.k}
+                  onChange={(e) => edit({ ...draft, k: +e.target.value })}
+                >
+                  {Array.from({ length: 9 }, (_, i) => (
+                    <option key={i} value={i + 2}>
+                      {i + 2} 档
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(['row', 'col'] as const).map((key, i) => (
+                <Binning
+                  key={key}
+                  field={draft[key]}
+                  kind={(i ? '列' : '行') + ' · ' + label(draft[key])}
+                  k={draft.k}
+                  values={rows.map((u) => u[draft[key]])}
+                  b={key === 'row' ? draft.rowBins : draft.colBins}
+                  set={(b) => edit({ ...draft, [i ? 'colBins' : 'rowBins']: b })}
+                />
+              ))}
+              <p>相同值不拆分，等于切点归入较低档。此处只调整分析分组。</p>
+            </main>
+            <footer>
+              <button type="button" onClick={() => edit(undefined)}>
+                取消
+              </button>
+              <button className="rg-action" type="submit">
+                应用分组
+              </button>
+            </footer>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}

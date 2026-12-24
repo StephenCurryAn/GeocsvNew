@@ -59,9 +59,11 @@ export function BranchCompare({
     pair = both.map((p) => getCell(outputs[p.id], focus.code));
   const [l, r] = pair;
   const delta = compare(l, r);
-  const similar = left.params.metric === right.params.metric;
+  const similar =
+    left.params.metric === right.params.metric &&
+    (left.params.stat === 'count') === (right.params.stat === 'count');
   const ready = both.every((p) => outputs[p.id]);
-  const unit = fieldInfo(left.params.metric, schema)[1];
+  const unit = left.params.stat === 'count' ? '个' : fieldInfo(left.params.metric, schema)[1];
   const pick = (u: Unit) => setFocus(u.code);
   const diff = r && l ? r.value - l.value : 0;
   const lookup = new Map(pack.rows.map((u) => [u.code, u]));
@@ -127,9 +129,11 @@ export function BranchCompare({
           const model = { ...view, solid, units: true, period: undefined, color: metric, network: false };
           const { colors, cuts } = scale(pack.rows, model);
           const bands =
-            metric === 'shareChange'
+            metric === 'shareChange' && !view.grading
               ? ['< 0', '0', '(0, 1]', '(1, 2]', '(2, 4]', '> 4']
-              : cuts.map((t) => '≤ ' + Number(t.toFixed(2))).concat('> ' + Number(cuts[3].toFixed(2)));
+              : !cuts.length
+                ? ['全部']
+                : cuts.map((t) => '≤ ' + Number(t.toFixed(2))).concat('> ' + Number(cuts.at(-1)!.toFixed(2)));
           return (
             <section className={'wf-side ' + (i ? 'wf-b' : 'wf-a')} key={i}>
               <div className="wf-side-head">
@@ -162,7 +166,8 @@ export function BranchCompare({
               ) : (
                 <>
                   <div className="wf-number">
-                    <b>{c ? signed(c.value, metric) : '未入样'}</b> {c && fieldInfo(metric, schema)[1]}{' '}
+                    <b>{c ? signed(c.value, metric) : '未入样'}</b>{' '}
+                    {c && (p.params.stat === 'count' ? '个' : fieldInfo(metric, schema)[1])}{' '}
                     <small>{c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}</small>
                     {flagged && <em>小样本</em>}
                   </div>

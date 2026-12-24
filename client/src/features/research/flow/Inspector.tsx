@@ -1,4 +1,5 @@
-import { axes, metrics, fieldInfo, type DataField, type Metric, type Plan, type Unit } from '../pivot';
+import { Grouping } from '../Grouping';
+import { metrics, fieldInfo, type DataField, type Metric, type Unit } from '../pivot';
 import { ArrowUpRight, ChevronRight, Trash2, RefreshCcw, AlertCircle } from 'lucide-react';
 import { hue } from './theme';
 import {
@@ -52,9 +53,6 @@ export function Inspector({
   runId,
 }: Props) {
   const available = schema?.length ? schema.map((f) => f.key as Metric) : metrics;
-  const numeric = schema?.length
-    ? schema.filter((f) => f.type === 'number').map((f) => f.key as Metric)
-    : metrics;
   const label = (k: string) => fieldInfo(k, schema)[0];
   const category = (k: string) => schema?.find((f) => f.key === k)?.type === 'category';
   const branch = tag(n, g),
@@ -63,18 +61,10 @@ export function Inspector({
   const up = parent && out[parent.id],
     need = parent && !up;
 
+  const inputCodes = new Set(up?.codes);
   const targets = descend(g, n.id).size - 1;
   const valid = g.nodes.filter((p) => allowed(g, n, p));
   const index = new Map(rows.map((u) => [u.code, u.name]));
-  function setPlan(diff: Partial<Plan>) {
-    if (n.kind !== 'pivot') return;
-    const p = { ...n.params, ...diff };
-    if (p.row === p.col) {
-      if (diff.row) p.col = n.params.row;
-      else p.row = n.params.col;
-    }
-    edit({ ...n, params: p });
-  }
   return (
     <aside className="wf-inspector" style={{ '--color': hue(n, g) } as CSSProperties}>
       <header>
@@ -131,52 +121,13 @@ export function Inspector({
         {n.kind === 'pivot' && (
           <>
             <h4>透视参数</h4>
-            {(['row', 'col', 'metric'] as const).map((role, i) => (
-              <label key={role}>
-                {['行维度', '列维度', '统计值'][i]}
-                <select
-                  aria-label={['分支行维度', '分支列维度', '分支统计值'][i]}
-                  value={n.params[role]}
-                  onChange={(e) => setPlan({ [role]: e.target.value })}
-                >
-                  {(role === 'metric'
-                    ? numeric
-                    : schema?.length
-                      ? available.filter((k) => k !== 'shareChange')
-                      : axes
-                  ).map((m) => (
-                    <option key={m} value={m}>
-                      {label(m)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            <div className="wf-option">
-              分组
-              <div>
-                {([3, 4] as const).map((k) => (
-                  <button key={k} className={n.params.k === k ? 'on' : ''} onClick={() => setPlan({ k })}>
-                    {k === 3 ? '三分位' : '四分位'}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="wf-option">
-              统计方式
-              <div>
-                {(['mean', 'median'] as const).map((s) => (
-                  <button
-                    key={s}
-                    className={n.params.stat === s ? 'on' : ''}
-                    onClick={() => setPlan({ stat: s })}
-                  >
-                    {s === 'mean' ? '均值' : '中位数'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+            <Grouping
+              rows={up?.codes ? rows.filter((u) => inputCodes.has(u.code)) : rows}
+              fields={schema}
+              plan={n.params}
+              compact
+              set={(params) => edit({ ...n, params })}
+            />
             {!g.nodes.some((s) => s.parent === n.id) && (
               <button className="wf-wide" onClick={add}>
                 添加小样本诊断

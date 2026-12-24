@@ -9,7 +9,7 @@ import {
   WebMercatorViewport,
   type Color,
 } from '@deck.gl/core';
-import { GeoJsonLayer, PathLayer } from '@deck.gl/layers';
+import { GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
 import { scale, fieldInfo, signed, type DataField, type Pack, type View, type Unit } from './pivot';
 import './label.css';
@@ -160,7 +160,7 @@ function createLayers(p: MapProps) {
           }),
         ]
       : [];
-  if (!p.view.units) return network;
+
   const { view: v, focus, selected, pack, dark } = p;
   const units = new Map(pack.rows.map((u) => [u.code, u]));
   const surface = scale(pack.rows, v);
@@ -181,6 +181,29 @@ function createLayers(p: MapProps) {
         : [149, 179, 205, 56]
       : rgb(surface.hex(unit), 252);
   };
+  const dots =
+    pack.regionId && v.points
+      ? [
+          new ScatterplotLayer<{ x: number; y: number; unit_code: string }>({
+            id: 'events',
+            data: '/api/research/regions/' + pack.regionId + '/points',
+            getPosition: (d) => [
+              d.x,
+              d.y,
+              v.units && units.has(d.unit_code) ? elevation(units.get(d.unit_code)!) + lift : 0,
+            ],
+            getRadius: pack.rows.length > 200 ? 2.3 : 3.5,
+            radiusUnits: 'pixels',
+            stroked: true,
+            getLineWidth: 1.2,
+            lineWidthUnits: 'pixels',
+            getFillColor: [255, 239, 163, 249],
+            getLineColor: [11, 47, 63, 220],
+            updateTriggers: { getPosition: [v.units, v.height, v.solid, v.lift, pack.rows] },
+          }),
+        ]
+      : [];
+  if (!v.units) return [...network, ...dots];
   const geo = new GeoJsonLayer<Shape['properties']>({
     id: 'form',
     data: pack.features,
@@ -194,7 +217,7 @@ function createLayers(p: MapProps) {
     transitions: { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
       getElevation: [v.period, v.height, v.lift, v.solid, pack.rows],
-      getFillColor: [v.color, v.palette, dark, selected, pack.rows],
+      getFillColor: [v.color, v.palette, v.grading, dark, selected, pack.rows],
     },
   });
   const lines = pack.features.flatMap((f) => {
@@ -227,6 +250,7 @@ function createLayers(p: MapProps) {
       : []),
     outline('halo', true, 4.5, [28, 55, 98, 145]),
     ...network,
+    ...dots,
     outline('focus', true, 2.3, [255, 217, 101, 255]),
   ];
 }
@@ -249,6 +273,8 @@ export function StudioMap(props: MapProps) {
     const { map, overlay } = ctx;
     if (prev.pack !== props.pack) refreshLabelsRef.current();
     updateLabelsRef.current();
+    if (prev.dark !== props.dark && map.getLayer('plain'))
+      map.setPaintProperty('plain', 'background-color', props.dark ? '#071726' : '#eff3f6');
     if ((prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap) && map.getLayer('land')) {
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
         map.setPaintProperty(key, field, props.dark ? dark : light);
@@ -279,7 +305,19 @@ export function StudioMap(props: MapProps) {
     try {
       map = new GLMap({
         container: el,
-        style: basemap(p.dark),
+        style: p.pack.regionId
+          ? {
+              version: 8,
+              sources: {},
+              layers: [
+                {
+                  id: 'plain',
+                  type: 'background',
+                  paint: { 'background-color': p.dark ? '#071726' : '#eff3f6' },
+                },
+              ],
+            }
+          : basemap(p.dark),
         attributionControl: false,
         center: [119.1, 36.51],
         zoom: 7,
@@ -325,7 +363,7 @@ export function StudioMap(props: MapProps) {
       localLabels = pack.bounds
         ? pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
         : [];
-      markers = [...localLabels, ...labels].map(([name, lon, lat, cls]) => {
+      markers = [...localLabels, ...(pack.regionId ? [] : labels)].map(([name, lon, lat, cls]) => {
         const element = document.createElement('div');
         const text = document.createElement('span');
         text.textContent = name;
@@ -409,6 +447,7 @@ export function StudioMap(props: MapProps) {
       const latest = state.current;
       if (latest.view.solid !== p.view.solid) map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
+        if (!map.getLayer(key)) continue;
         map.setPaintProperty(key, field, latest.dark ? dark : light);
         if (key !== 'land' && key !== 'sea')
           map.setLayoutProperty(key, 'visibility', latest.view.baseMap ? 'visible' : 'none');
@@ -466,7 +505,7 @@ export function StudioMap(props: MapProps) {
       {error && <div role="alert">{error}</div>}
       {tip && !brush && (
         <div className="rs-tooltip" style={{ left: tip.x, top: tip.y }}>
-          {tip.u.county} · {tip.u.name}
+          {[tip.u.county, tip.u.name].filter(Boolean).join(' · ')}
           <br />
           {fieldInfo(props.view.color, props.schema)[0]}{' '}
           <b>{signed(tip.u[props.view.color], props.view.color)}</b>{' '}

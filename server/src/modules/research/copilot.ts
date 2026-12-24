@@ -1,3 +1,4 @@
+import { aggregate, statLabels } from './shared/grouping';
 import { randomUUID } from 'node:crypto';
 import { validateGraph, type Graph, type Node, type Output, type Row } from './flowEngine';
 import { availableFields, type DataField } from './fieldSchema';
@@ -21,13 +22,16 @@ export function chain(g: Graph, b: Node) {
 const threshold = (g: Graph, n: Node) =>
   g.nodes.find((s) => s.kind === 'diagnosis' && s.parent === n.id)?.params.min as number | undefined;
 const dictionaries = (extra?: DataField[]) => ({
-  fields: { ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.label])) },
+  fields: {
+    ...Object.fromEntries([['__all', '全部']]),
+    ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.label])),
+  },
   units: { ...Object.fromEntries(availableFields(extra).map((f) => [f.key, f.unit || ''])) },
 });
 const describe = (f: Filter, fields: Record<string, string>, units: Record<string, string>) =>
   fields[f.field] + symbols[f.op] + f.value + ' ' + (units[f.field] || '');
 const label = (p: Current) =>
-  (p.k === 3 ? '三分位' : '四分位') + ' · ' + (p.stat === 'mean' ? '均值' : '中位数');
+  (p.rowBins || p.colBins ? '自选分组' : '零一二三四五六七八九十'[p.k] + '分位') + ' · ' + statLabels[p.stat];
 const same = (a: object, b: object) =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 const key = () => 'ai' + randomUUID().slice(0, 12);
@@ -68,7 +72,9 @@ export function compile(g: Graph, base: string, previous: string | undefined, in
     return { graph: g, left: ref, right };
   }
   const params = { ...ref.params, ...intent.patch } as Current;
-  if (params.row === params.col) throw Error('行列指标必须不同，请明确另一维度。');
+  if (intent.patch?.k || intent.patch?.row) delete params.rowBins;
+  if (intent.patch?.k || intent.patch?.col) delete params.colBins;
+  if (params.row === params.col && params.row !== '__all') throw Error('行列指标必须不同，请明确另一维度。');
   const min = intent.min ?? threshold(g, ref);
   const path = intent.clearFilters ? [] : chain(g, ref).map((n) => n.params as Filter);
   if (intent.filter) {
@@ -176,7 +182,7 @@ export function evidence(
       value: cell?.value ?? null,
       cell: cell?.id,
       metric: fields[params.metric],
-      unit: units[params.metric],
+      unit: params.stat === 'count' ? '个' : units[params.metric],
     };
   }
   const a = describeSide(left),
@@ -199,7 +205,7 @@ export function evidence(
         : unit.name +
             '所在组的' +
             b.metric +
-            (b.params.stat === 'mean' ? '均值' : '中位数') +
+            statLabels[b.params.stat] +
             '为 ' +
             signed(b.value) +
             ' ' +
@@ -222,7 +228,7 @@ export function evidence(
           '。',
       );
     if (a.count !== b.count)
-      answer.push('入样单元从 ' + a.count + ' 个变为 ' + b.count + ' 个，分位切点按各自样本计算。');
+      answer.push('入样单元从 ' + a.count + ' 个变为 ' + b.count + ' 个，分位切点随当前分组设置计算。');
     if (
       a.params.metric === b.params.metric &&
       a.overall !== null &&
@@ -278,13 +284,10 @@ export function evidence(
         if (a.params.stat !== b.params.stat) {
           // Fix the new membership and vary just the summary function.
           const xs = [...r].map((id) => rows.get(id)![b.params.metric]).sort((x, y) => x - y);
-          const mid =
-            a.params.stat === 'mean'
-              ? xs.reduce((x, y) => x + y, 0) / xs.length
-              : (xs[Math.floor(xs.length / 2)] + xs[Math.floor((xs.length - 1) / 2)]) / 2;
+          const mid = aggregate(xs, a.params.stat);
           answer.push(
             '若新组仍用' +
-              (a.params.stat === 'mean' ? '均值' : '中位数') +
+              statLabels[a.params.stat] +
               '，结果为 ' +
               signed(mid) +
               ' ' +
@@ -299,8 +302,7 @@ export function evidence(
         answer.push(
           unit.name + '自身的' + b.metric + '仍为 ' + signed(unit[b.params.metric]) + ' ' + b.unit + '。',
         );
-      } else if (a.params.stat !== b.params.stat)
-        answer.push('组员相同，差异仅来自汇总方式。中位数受极端值的影响较小。');
+      } else if (a.params.stat !== b.params.stat) answer.push('组员相同，差异仅来自汇总方式。');
       else answer.push('跟踪单元的同组成员和汇总方式均未改变。');
     }
   }

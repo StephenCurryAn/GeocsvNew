@@ -67,3 +67,18 @@ test(
     assert.equal(await semanticIntent('排除路网低于1且建成占比高于5'), null);
   },
 );
+
+test('workflow questions use the same number of groups as the editor', async () => {
+  assert.equal(ruleIntent('改成五分位').patch.k, 5);
+  assert.equal(
+    (
+      await planIntent('改成10档', current, 'local', [
+        { key: 'extra_aaaaaaaaaaaaaaaa', type: 'number', label: '点位数' },
+      ])
+    ).intent.patch.k,
+    10,
+  );
+  assert.equal(ruleIntent('改用最大值').patch.stat, 'max');
+  assert.throws(() => ruleIntent('改成11档'));
+  assert.throws(() => ruleIntent('改成五分位或六分位'));
+});
