@@ -1,3 +1,5 @@
+import { Measure } from '../regions/Measure';
+import { MoranStudy } from '../regions/MoranStudy';
 import { RegionalResult } from '../regions/Result';
 import type { Region } from '../regions/data';
 import type { ReactNode } from 'react';
@@ -97,6 +99,8 @@ export default function Workflow({
 }: Props) {
   const { dark } = useWorkbenchAppearance();
   const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
+  const spatial = binding?.mode === 'spatial';
+  const density = binding?.fields?.find((f) => f.label === '每百平方公里点位数');
   const [panel, setPanel] = useState('');
   const [doc, save] = useState(empty),
     [g, draw] = useState(() => {
@@ -109,7 +113,11 @@ export default function Workflow({
             k: 4,
             row: f.find((field) => field.label === '区域面积')!.key as Plan['row'],
             col: '__all' as Plan['col'],
-            metric: (i && region.config.population ? f[2].key : f[0].key) as Plan['metric'],
+            metric: (i
+              ? region.config.population
+                ? f[2].key
+                : (density?.key ?? f[0].key)
+              : f[0].key) as Plan['metric'],
             stat: i ? 'mean' : 'sum',
           };
         }
@@ -127,7 +135,11 @@ export default function Workflow({
     [semantic, model] = useState(false),
     [provider, setProvider] = useState<string>();
   const [tab, setTab] = useState<'flow' | 'compare' | 'history' | 'map'>(
-      startAI || !new URLSearchParams(location.search).has('flow') ? 'map' : 'flow',
+      new URLSearchParams(location.search).has('compare')
+        ? 'compare'
+        : startAI || !new URLSearchParams(location.search).has('flow')
+          ? 'map'
+          : 'flow',
     ),
     [templates, show] = useState(false),
     [catalog, library] = useState(false),
@@ -148,6 +160,8 @@ export default function Workflow({
     if (next === 'flow') url.searchParams.set('flow', '');
     else url.searchParams.delete('flow');
     url.searchParams.delete('copilot');
+    if (next === 'compare') url.searchParams.set('compare', '');
+    else url.searchParams.delete('compare');
     history.replaceState(history.state, '', url);
   }
   const upload = useRef<HTMLInputElement>(null);
@@ -176,17 +190,30 @@ export default function Workflow({
     },
     [binding],
   );
+  const firstPlan = useRef(g);
   const [presetId] = useState(() => new URLSearchParams(location.search).get('template'));
   useEffect(() => {
     let dead = false;
     async function load() {
       try {
-        const [d, t, r, chat] = await Promise.all([
+        const [current, t, r, chat] = await Promise.all([
           request<Document>(runId),
           request<{ templates: Template[] }>('templates'),
           request<{ flows: Run[] }>(''),
           request<{ turns: Turn[]; semantic: boolean; provider?: string }>(runId + '/dialogue'),
         ]);
+        if (dead) return;
+        const d =
+          !current.graph && !presetId && binding?.generic && !fromStudio
+            ? await request<Document>(
+                runId + '/execute',
+                { graph: firstPlan.current, revision: current.revision, target: 'all', mode: 'all' },
+                'POST',
+              ).catch((e) => {
+                if (!dead) failed(e);
+                return current;
+              })
+            : current;
         if (dead) return;
         save(d);
         setTurns(chat.turns);
@@ -240,7 +267,7 @@ export default function Workflow({
     return () => {
       dead = true;
     };
-  }, [runId, presetId, startAI, fromStudio, preferred, plan, preferredArtifact, compatible, track]);
+  }, [runId, binding, presetId, startAI, fromStudio, preferred, plan, preferredArtifact, compatible, track]);
   useEffect(() => {
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -466,7 +493,9 @@ export default function Workflow({
   if (suspended) return null;
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
-      {panel && region && (
+      {panel === 'moran' && <MoranStudy runId={runId} close={() => setPanel('')} />}
+      {spatial && panel === 'measure' && <Measure prior={binding} from={runId} close={() => setPanel('')} />}
+      {panel && panel !== 'moran' && region && (
         <RegionalResult
           runId={runId}
           region={region}
@@ -493,7 +522,9 @@ export default function Workflow({
           run={execute}
           add={() => create(add(g, n, n.kind === 'pivot' ? 'diagnosis' : 'pivot'))}
           apply={useBranch}
-          data={() => leave(() => (region ? setPanel('rerun') : library(true)))}
+          data={() =>
+            leave(() => (spatial ? setPanel('measure') : region ? setPanel('rerun') : library(true)))
+          }
           drop={() =>
             confirm({
               text:
@@ -515,6 +546,8 @@ export default function Workflow({
             ))}
           </nav>
           <div className="desk-gap" />
+          {tab === 'map' && <button onClick={() => setPanel('moran')}>空间集聚</button>}
+          {spatial && <button onClick={() => setPanel('measure')}>调整测度</button>}
           {region && tab === 'flow' && (
             <>
               <button onClick={() => setPanel('rerun')}>输入与重算</button>
@@ -555,7 +588,9 @@ export default function Workflow({
               pack={pack}
               title={title}
               region={region}
-              prepare={() => setPanel('tool')}
+              measure={spatial ? binding?.plan : undefined}
+              runId={runId}
+
               locked={locked}
               select={select}
               change={change}
@@ -619,15 +654,17 @@ export default function Workflow({
                     </button>
                   ))}
                 </div>
-                {region?.config.population && (
+                {region && (region.config.population || density) && (
                   <div className="rs-seg">
-                    {[schema[0], schema[2]].map((field, i) => (
+                    {[
+                      schema[0],
+                      ...(region.config.population ? [schema[2]] : []),
+                      ...(density ? [density] : []),
+                    ].map((field, i) => (
                       <button
                         key={field.key}
                         className={view.color === field.key ? 'on' : ''}
-                        onClick={() =>
-                          drawView({ color: field.key as View['color'], height: field.key as View['height'] })
-                        }
+                        onClick={() => drawView({ color: field.key as View['color'] })}
                       >
                         {i ? field.label : '点位总数'}
                       </button>
@@ -635,9 +672,6 @@ export default function Workflow({
                   </div>
                 )}
                 {brushed.length > 0 && <button onClick={() => brush([])}>框选 {brushed.length} ×</button>}
-              </div>
-              <div className="rs-credit">
-                {region ? '用户输入 · WGS 84' : '© OpenStreetMap · DataV.GeoAtlas'}
               </div>
             </div>
           )}

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X, Upload as UploadIcon } from 'lucide-react';
-import { api, runUrl, demoFiles, parseFile, type RegionalConfig, type Tool, type Upload } from './data';
+import { api, runUrl, parseFile, type RegionalConfig, type Tool, type Upload } from './data';
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -33,13 +33,13 @@ type Files = Partial<Record<Role, Upload>>;
 function find(u: Upload | undefined, names: string[]) {
   return names.map((n) => u?.columns.find((k) => k.toLowerCase() === n)).find(Boolean) || '';
 }
-function inputs(u: Files, demo: boolean, tool?: Tool): RegionalConfig {
-  const code = ['code', '区域编码', '街道编码', '编码', 'adcode', 'id', 'parcel_id'];
+function inputs(u: Files, tool?: Tool): RegionalConfig {
+  const code = ['community_id', 'code', '区域编码', '街道编码', '编码', 'adcode', 'id', 'parcel_id'];
   return {
-    title: demo ? '医疗机构分布 · 模拟数据' : tool?.name || '区域点位统计',
+    title: tool?.name || '区域点位统计',
     boundary: {
       code: find(u.boundaries, code),
-      name: find(u.boundaries, ['name', '名称', '区域名称', '街道名称']),
+      name: find(u.boundaries, ['community', 'name', '名称', '区域名称', '街道名称']),
     },
     point: {
       id:
@@ -61,33 +61,46 @@ function inputs(u: Files, demo: boolean, tool?: Tool): RegionalConfig {
     toolId: tool?.id,
   };
 }
-export function Setup({ demo = false, tool, close }: { demo?: boolean; tool?: Tool; close: () => void }) {
+export function Setup({
+  initialFiles,
+  tool,
+  close,
+}: {
+  initialFiles?: File[];
+  tool?: Tool;
+  close: () => void;
+}) {
   const [files, setFiles] = useState<Files>({}),
     [form, update] = useState<RegionalConfig>(),
     [error, fail] = useState(''),
     [busy, wait] = useState(false);
   const mode = tool?.definition.mode;
-  const loadDemo = useCallback(async () => {
-    try {
-      wait(true);
-      fail('');
-      const data = demoFiles();
-      const u = {
-        boundaries: await parseFile(data.boundaries, 'boundaries'),
-        points: await parseFile(data.points, 'points'),
-        population: mode === 'count' ? undefined : await parseFile(data.population, 'population'),
-      };
-      setFiles(u);
-      update(inputs(u, true, tool));
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      wait(false);
-    }
-  }, [mode, tool]);
   useEffect(() => {
-    if (demo) void loadDemo();
-  }, [demo, loadDemo]);
+    if (!initialFiles) return;
+    let active = true;
+    async function load(list: File[]) {
+      const picked: Files = {};
+      for (const file of list) {
+        const csv = /\.csv$/i.test(file.name);
+        const role = csv
+          ? /经度|longitude|\blon\b|\blng\b|\bx\b/i.test((await file.slice(0, 2048).text()).split('\n')[0])
+            ? 'points'
+            : 'population'
+          : /Point"/.test(await file.slice(0, 6000).text())
+            ? 'points'
+            : 'boundaries';
+        if (picked[role]) throw Error('存在相同类型的文件，请分别指定输入');
+        picked[role] = await parseFile(file, role);
+      }
+      if (active) setFiles(picked);
+    }
+    load(initialFiles).catch((e) => {
+      if (active) fail(e.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialFiles]);
   async function choose(k: Role, f?: File) {
     if (!f) return;
     try {
@@ -271,11 +284,11 @@ export function Setup({ demo = false, tool, close }: { demo?: boolean; tool?: To
           onClick={() => {
             fail('');
             if (form) update(undefined);
-            else void loadDemo();
+            else close();
           }}
           disabled={busy}
         >
-          {form ? '上一步' : '使用模拟数据'}
+          {form ? '上一步' : '取消'}
         </button>
         <button
           className="rg-action"
@@ -283,7 +296,7 @@ export function Setup({ demo = false, tool, close }: { demo?: boolean; tool?: To
           onClick={() => {
             fail('');
             if (form) void run();
-            else update(inputs(files, false, tool));
+            else update(inputs(files, tool));
           }}
         >
           {busy ? '处理中…' : form ? '计算并查看地图' : '核对字段'}

@@ -35,7 +35,10 @@ type Asset = {
 };
 export type Binding = {
   title: string;
-  mode: 'compute' | 'join' | 'region';
+  mode: 'compute' | 'join' | 'region' | 'spatial';
+  sample?: string;
+  epsg?: number;
+  names?: Record<string, string>;
   config?: Region['config'];
   summary?: Region['summary'];
   categories?: string[];
@@ -221,11 +224,13 @@ function MatchPreview({ query }: { query: string }) {
 }
 
 export function Library({
+  initialFiles,
   initial,
   close,
   workflow = false,
   template,
 }: {
+  initialFiles?: File[];
   initial?: Binding;
   close: () => void;
   workflow?: boolean;
@@ -280,7 +285,7 @@ export function Library({
       dialog.close();
     };
   }, []);
-  async function upload(files: FileList | null) {
+  async function upload(files: FileList | File[] | null) {
     if (!files?.length || busy) return;
     fail('');
     tell('');
@@ -297,6 +302,7 @@ export function Library({
         const a = await api('assets', { method: 'POST', body });
         if (!a.duplicate) added++;
         last = a;
+        if (files === initialFiles) bindAsset(a);
         set((s) => ({ ...s, assets: [a, ...s.assets.filter((t) => t.id !== a.id)] }));
       } catch (e) {
         errors.push(file.name + ' · ' + String(e instanceof Error ? e.message : e));
@@ -313,6 +319,13 @@ export function Library({
     wait('');
     if (input.current) input.current.value = '';
   }
+  const imported = useRef(false);
+  useEffect(() => {
+    if (!busy && initialFiles?.length && !imported.current) {
+      imported.current = true;
+      void upload(initialFiles);
+    }
+  });
   function bindAsset(a: Asset) {
     patch({
       ...auto(a),
@@ -384,11 +397,13 @@ export function Library({
             <a key={r.id} href={urlFor(r.id)}>
               <b>{r.binding.title}</b>
               <span>
-                {r.binding.mode === 'region'
-                  ? '区域统计'
-                  : r.binding.mode === 'join'
-                    ? '指标挂接'
-                    : '形态计算'}
+                {r.binding.mode === 'spatial'
+                  ? '空间测度'
+                  : r.binding.mode === 'region'
+                    ? '区域统计'
+                    : r.binding.mode === 'join'
+                      ? '指标挂接'
+                      : '形态计算'}
                 {r.binding.years && ' · ' + r.binding.years[0] + ' — ' + r.binding.years[2]}
               </span>
               <small>

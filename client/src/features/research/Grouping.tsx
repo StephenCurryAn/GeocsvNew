@@ -1,6 +1,7 @@
 import { groupSummary } from './flow/model';
 import { useState } from 'react';
 import { Modal } from './regions/Setup';
+import { binMethods, type BinMethod } from '../../../../server/src/modules/research/shared/grouping.ts';
 import {
   statLabels,
   groupAxis,
@@ -12,6 +13,11 @@ import {
   type Bins,
 } from './pivot';
 const all = '__all';
+const methodHelp: Partial<Record<BinMethod, string>> = {
+  jenks: '最小化组内平方离差，保留相同值。',
+  stddev: '以均值为中心，按总体标准差设置切点。',
+  headtail: '逐次按均值拆分，头部占比超过 40% 时停止。',
+};
 function Binning({
   values,
   field,
@@ -58,15 +64,17 @@ function Binning({
             aria-label={kind + '分级方法'}
             value={b?.method || 'quantile'}
             onChange={(e) => {
-              const method = e.target.value as Bins['method'];
+              const method = e.target.value as BinMethod;
               const manual = cuts.length ? cuts : [lo ?? 0];
               input(manual.join(', '));
               set({ zero, method, ...(method === 'manual' ? { cuts: manual } : {}) });
             }}
           >
-            <option value="quantile">分位数</option>
-            <option value="equal">等距</option>
-            <option value="manual">自定义阈值</option>
+            {Object.entries(binMethods).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
         <label className="rg-check">
@@ -74,6 +82,7 @@ function Binning({
           零值单列
         </label>
       </div>
+      {b?.method && methodHelp[b.method] && <small>{methodHelp[b.method]}</small>}
       {b?.method === 'manual' && (
         <label className="rg-field">
           切点 · 递增排列，用逗号分开
@@ -189,7 +198,7 @@ export function Grouping({
           >
             <main>
               <label className="rg-field">
-                分位或等距的目标档数
+                目标档数
                 <select
                   aria-label="目标档数"
                   value={draft.k}
@@ -213,7 +222,7 @@ export function Grouping({
                   set={(b) => edit({ ...draft, [i ? 'colBins' : 'rowBins']: b })}
                 />
               ))}
-              <p>相同值不拆分，等于切点归入较低档。此处只调整分析分组。</p>
+              <p>相同值不拆分，等于切点归入较低档。头尾断裂与标准差可能少于目标档数。</p>
             </main>
             <footer>
               <button type="button" onClick={() => edit(undefined)}>

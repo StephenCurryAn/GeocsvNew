@@ -8,6 +8,8 @@ export {
   groupAxis,
   aggregate,
   statLabels,
+  binMethods,
+  type BinMethod,
   type Bins,
 } from '../../../../server/src/modules/research/shared/grouping.ts';
 const builtin = {
@@ -82,10 +84,11 @@ export type View = {
   solid: boolean;
   labels: boolean;
   baseMap: boolean;
+  provider?: 'local' | 'ofm' | 'tianditu-vector' | 'protomaps';
   units: boolean;
   network?: boolean;
   points?: boolean;
-  grading?: { method: 'equal' | 'quantile'; k: number };
+  grading?: Bins & { k: number };
 };
 export const defaultView: View = {
   height: 'base',
@@ -143,12 +146,26 @@ export function scale(rows: Unit[], v: View) {
       rows.map((u) => u[v.color]),
       v.color,
       v.grading?.k ?? 5,
-      { zero: false, method: v.grading?.method ?? 'quantile' },
+      { ...v.grading, zero: false, method: v.grading?.method ?? 'quantile' },
     ).cuts;
-    const ramp = Array.from(
-      { length: cuts.length + 1 },
-      (_, i) => colors[1 + Math.round((i * 4) / Math.max(1, cuts.length))],
-    );
+    const ramp = Array.from({ length: cuts.length + 1 }, (_, i) => {
+      const t = (i * 4) / Math.max(1, cuts.length),
+        left = Math.floor(t);
+      const a = colors[1 + left],
+        b = colors[Math.min(5, 2 + left)];
+      return (
+        '#' +
+        [1, 3, 5]
+          .map((k) =>
+            Math.round(
+              parseInt(a.slice(k, k + 2), 16) * (1 - t + left) + parseInt(b.slice(k, k + 2), 16) * (t - left),
+            )
+              .toString(16)
+              .padStart(2, '0'),
+          )
+          .join('')
+      );
+    });
     return {
       cuts,
       colors: ramp,

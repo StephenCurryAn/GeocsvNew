@@ -40,6 +40,10 @@ try {
         & $env:MORPH_PYTHON -B scripts/prepare_research.py
         if ($LASTEXITCODE) { throw 'Display pack preparation failed' }
     }
+    if (!(Test-Path client/public/research/wf/manifest.json) -and (Test-Path "$env:LANDSCOPE_ROOT\.raster\pivot\gis_osm_roads_free_1.shp")) {
+        & $env:MORPH_PYTHON -B scripts/sample_weifang.py --root $env:LANDSCOPE_ROOT --out client/public/research/wf
+        if ($LASTEXITCODE) { Write-Warning 'Weifang sample unavailable' }
+    }
     docker compose -f compose.yaml -f compose.research.yaml up -d --wait research-db
     if ($LASTEXITCODE) { throw 'Start Docker Desktop and check the database' }
     New-Item -ItemType Directory -Force -Path .tmp | Out-Null

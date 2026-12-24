@@ -22,56 +22,6 @@
   color: var(--secondary);
   margin: 0 14px;
 }
-.rg-start .rg-home {
-  width: min(1140px, 90%);
-  margin: 0 auto;
-  padding: clamp(22px, 4vh, 46px) 0 65px;
-}
-.rg-home h1 {
-  font-size: 24px;
-  letter-spacing: 0;
-  font-weight: 650;
-  margin: 0 0 18px;
-}
-.rg-intro {
-  display: grid;
-  grid-template-columns: 52% 48%;
-  background: linear-gradient(109deg, #0b2739, #0b4255);
-  border-radius: 16px;
-  overflow: hidden;
-  isolation: isolate;
-  color: #fff;
-  min-height: 280px;
-}
-.rg-intro section {
-  padding: clamp(28px, 3.4vw, 52px);
-  align-self: center;
-}
-.rg-intro .rg-eyebrow {
-  color: #83e9d7;
-  font-weight: 600;
-  letter-spacing: 3px;
-  font-size: 14px;
-}
-.rg-intro h2 {
-  font-size: clamp(24px, 2.35vw, 36px);
-  letter-spacing: -0.7px;
-  color: white;
-  font-weight: 630;
-  line-height: 1.4;
-  margin: 10px 0;
-}
-.rg-intro p {
-  color: #c2d5df;
-  font-size: 15px;
-  line-height: 1.85;
-  margin: 0;
-}
-.rg-actions {
-  display: flex;
-  gap: 11px;
-  margin-top: 26px;
-}
 .research button.rg-action,
 .research button.rg-alt {
   font-weight: 600;
@@ -84,138 +34,6 @@
   background: #007879;
   border: 1px solid transparent;
   gap: 10px;
-}
-.rg-intro button.rg-action {
-  background: #77ead3;
-  color: #082e3d;
-}
-.rg-intro button.rg-alt {
-  background: transparent;
-  border-color: #74939d;
-}
-.research button.rg-action:hover,
-.research button.rg-alt:hover {
-  filter: brightness(1.1);
-  box-shadow: 0 0 0 2px #69e8d463;
-}
-.rg-figure {
-  position: relative;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-.rg-figure svg {
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-}
-.rg-figure polygon {
-  transition: fill 0.18s;
-}
-.rg-figure .rg-caption {
-  position: absolute;
-  bottom: 17px;
-  right: 27px;
-  display: flex;
-  gap: 16px;
-  padding: 10px 14px;
-  background: #082839ed;
-  border: 1px solid #64949788;
-  border-radius: 8px;
-  color: #e1f0f3;
-  pointer-events: none;
-  box-shadow: 0 5px 18px #08273738;
-}
-.rg-figure small {
-  position: absolute;
-  top: 14px;
-  right: 20px;
-  color: #b4d0d7;
-}
-.rg-others {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  margin: 18px 0 30px;
-}
-.rg-home .rg-others > * {
-  display: block;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  border-radius: 11px;
-  text-align: left;
-  padding: 19px 22px;
-  color: var(--ink);
-  width: 100%;
-  height: auto;
-  white-space: normal;
-  transition: border-color 0.15s;
-}
-.rg-home .rg-others > *:hover {
-  border-color: var(--accent);
-  background: var(--panel);
-}
-.rg-others b {
-  font-size: 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 7px;
-}
-.rg-others svg {
-  width: 17px;
-  height: 17px;
-  color: var(--accent);
-}
-.rg-others span,
-.rg-history span,
-.rg-history time,
-.rg-history p {
-  color: var(--secondary);
-  line-height: 1.75;
-}
-.rg-history {
-  display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 36px;
-}
-.rg-history h3 {
-  font-size: 17px;
-  margin: 0 0 10px;
-  font-weight: 650;
-}
-.rg-history section > a,
-.rg-history section > button {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  color: var(--ink);
-  width: 100%;
-  height: auto;
-  font-size: 13px;
-}
-.rg-history b {
-  font-size: 14px;
-  margin-right: auto;
-  max-width: 55%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rg-history section > a:hover,
-.rg-history section > button:hover {
-  color: var(--accent);
-  background: transparent;
-}
-.rg-history p {
-  padding: 18px 22px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
 }
 .rg-modal {
   margin: auto;
@@ -546,127 +364,399 @@
   padding: 6px 12px;
   z-index: 3;
 }
-@media (max-width: 820px) {
-  .rg-intro {
+
+.rg-start.research {
+  display: block !important;
+  --accent: #077577;
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+}
+.rg-start.dark.research {
+  --accent: #60dacc;
+}
+.rg-home {
+  width: min(1260px, 91vw);
+  margin: auto;
+  padding: clamp(25px, 5vh, 68px) 0 60px;
+}
+.rg-home .home-heading {
+  display: flex;
+  gap: 18px;
+  align-items: baseline;
+  margin-bottom: 20px;
+}
+.rg-home h1,
+.rg-home h2 {
+  margin: 0;
+  letter-spacing: 0.02em;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rg-home h1 {
+  font-size: 24px;
+}
+.rg-home .home-heading span,
+.rg-home p {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.rg-home .atlas-tasks {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+}
+.rg-home .atlas-tasks button,
+.rg-home .atlas-pair button {
+  display: block;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 19px 20px 18px;
+  background: var(--panel);
+  color: var(--ink);
+  height: auto;
+  white-space: normal;
+}
+.rg-home .task-number {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent);
+  font:
+    500 13px/18px Consolas,
+    monospace;
+  margin-bottom: 18px;
+}
+.rg-home b {
+  font-weight: 600;
+}
+.rg-home .atlas-tasks b,
+.rg-home .atlas-pair b {
+  font-size: 17px;
+  display: block;
+  line-height: 1.5;
+}
+.rg-home .atlas-tasks span {
+  display: block;
+  font-size: 13px;
+  line-height: 1.65;
+  margin-top: 4px;
+}
+.rg-home small,
+.atlas-list small {
+  font-size: 12px;
+  color: var(--secondary);
+  line-height: 1.6;
+  font-weight: 400;
+}
+.rg-home .atlas-tasks small {
+  display: block;
+  margin-top: 13px;
+}
+.rg-home .atlas-tasks .atlas-drop {
+  background: var(--inset);
+  border-style: dashed;
+  text-align: center;
+}
+.rg-home .atlas-drop strong {
+  color: var(--accent);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1;
+}
+.rg-home .atlas-drop b {
+  font-size: 15px;
+  margin-top: 8px;
+}
+.rg-home .atlas-drop small {
+  margin-top: 6px;
+}
+.rg-home .home-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(268px, 1fr);
+  gap: 3.3%;
+  margin-top: clamp(28px, 4.4vh, 50px);
+}
+.rg-home h2 {
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  height: 26px;
+}
+.rg-home .atlas-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.rg-home .atlas-pair button {
+  padding: 0;
+  overflow: hidden;
+}
+.rg-home .atlas-pair article {
+  padding: 17px 20px;
+}
+.rg-home .atlas-pair article small {
+  color: var(--accent);
+}
+.rg-home .atlas-pair article b {
+  margin: 8px 0 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 18px;
+}
+.rg-home .atlas-pair article p {
+  margin: 0;
+  line-height: 1.9;
+  font-size: 14px;
+  color: var(--ink);
+}
+.rg-home .atlas-pair article footer {
+  border-top: 1px solid var(--border);
+  margin-top: 15px;
+  padding-top: 12px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.rg-home .plate {
+  position: relative;
+  background-color: #0d273b;
+  background-image:
+    linear-gradient(90deg, #52809b20 1px, transparent 1px),
+    linear-gradient(0deg, #52809b20 1px, transparent 1px);
+  background-size: 40px 40px;
+  overflow: hidden;
+}
+.rg-home .plate img {
+  width: 100%;
+  display: block;
+  transition: transform 0.45s;
+}
+.rg-home .plate span,
+.rg-home .plate small {
+  position: absolute;
+  left: 16px;
+  font:
+    11px Consolas,
+    monospace;
+  letter-spacing: 0.11em;
+  color: #e5f2ff;
+  top: 16px;
+  text-shadow: 0 0 5px #041426;
+}
+.rg-home .plate small {
+  top: auto;
+  bottom: 16px;
+  color: #bbcfdc;
+}
+.rg-home .atlas-pair button:hover img {
+  transform: scale(1.04);
+}
+.rg-home .atlas-pair button:hover,
+.rg-home .atlas-tasks button:hover {
+  border-color: var(--accent);
+  background: var(--inset);
+}
+.rg-home aside {
+  min-width: 0;
+}
+.rg-home aside section + section {
+  margin-top: 32px;
+}
+.rg-home aside h2 {
+  margin-bottom: 13px;
+}
+.rg-home aside h2 button {
+  color: var(--secondary);
+  font-size: 12px;
+  height: auto;
+}
+.rg-home aside section > a,
+.rg-home aside section > button,
+.atlas-list > a,
+.atlas-list > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 49px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink);
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 1px;
+}
+.rg-home aside section > button {
+  display: block;
+  height: auto;
+}
+.rg-home aside section > button small {
+  display: block;
+  margin-top: 4px;
+}
+.rg-home aside section em {
+  font: 12px Consolas;
+  color: var(--accent);
+  padding-left: 6px;
+}
+.rg-home aside a b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.rg-home aside a small {
+  flex: none;
+}
+.rg-home aside a:hover,
+.rg-home aside button:hover,
+.atlas-list a:hover,
+.atlas-list button:hover {
+  color: var(--accent);
+}
+.rg-modal .ms-form section {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 14px 0;
+}
+.rg-modal .ms-form label.rg-check {
+  display: flex;
+  margin: 5px 0;
+  font-size: 13px;
+}
+.rg-modal .ms-input {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px;
+  background: var(--inset);
+  cursor: pointer;
+  border: 1px dashed var(--border);
+  margin-bottom: 8px;
+}
+.rg-modal .ms-input span,
+.ms-legacy {
+  color: var(--accent);
+}
+.rg-modal .ms-form .ms-legacy {
+  margin-bottom: 16px;
+}
+.rg-modal [role='alert'] {
+  color: #d7663f;
+}
+@media (max-width: 1040px) {
+  .rg-home .atlas-tasks {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .rg-home .home-panels {
     grid-template-columns: 1fr;
   }
-  .rg-intro section {
-    padding: 26px;
+  .rg-home aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
   }
-  .rg-figure {
-    min-height: 215px;
+  .rg-home aside section + section {
+    margin-top: 0;
   }
-  .rg-others,
-  .rg-history {
+}
+@media (max-width: 700px) {
+  .rg-home .atlas-tasks {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rg-home .atlas-pair,
+  .rg-home aside {
     grid-template-columns: 1fr;
-    gap: 10px;
   }
-  .rg-start .rs-head-end a,
-  .rg-history time {
+  .rg-home .home-heading span,
+  .rg-start .rs-head-end a {
     display: none;
   }
-  .rg-modal main {
-    padding: 14px;
+  .rg-modal .ms-form section {
+    grid-template-columns: 1fr 1fr;
   }
-  .rg-start .rs-header {
-    padding: 0 10px;
-    gap: 8px;
-  }
-  .rg-intro button.rg-action {
-    padding: 0 10px;
-  }
-  .rg-others b {
-    font-size: 15px;
+  .rg-home .atlas-tasks button {
+    padding: 12px;
   }
 }
 
-.research .rg-figure > svg {
-  width: 100%;
-  height: 100%;
-  min-height: 100%;
-  max-width: none;
-  max-height: none;
+.research.rg-start,
+.research.rg-start button,
+.research.rg-start a,
+.research .rg-modal {
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
 }
-.research .rg-intro p {
-  color: #c6dfe5;
-  line-height: 1.8;
-  font-size: 15px;
-}
-.research .rg-figure small {
-  color: #acd1d4;
-  font-size: 12px;
-}
-.research .rg-history b {
-  font-family: inherit;
-  font-weight: 550;
-}
-.research .rg-summary > button {
-  color: var(--accent);
-  display: block;
-  padding-left: 0;
-}
-.research .rg-summary > div b {
+.rg-home .atlas-tasks b,
+.rg-home .atlas-pair article b {
+  letter-spacing: 0.01em;
+  font-family: 'Microsoft YaHei', sans-serif;
   font-weight: 600;
-  line-height: 1.6;
+}
+.research .rg-modal .ms-form .rg-check input {
+  opacity: 1;
+}
+
+.ms-shortcuts {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.research .ms-shortcuts button {
+  font-weight: 500;
   color: var(--accent);
-  font-size: 20px;
+  background: var(--inset);
+  padding: 8px;
 }
-.research .rg-check input[type='checkbox'] {
-  display: inline-block;
-  width: 15px;
-  height: 15px;
-  appearance: auto;
-  margin: 0 4px 0 0;
+.rs-section .rs-ticks {
+  flex-wrap: wrap;
+  gap: 2px;
 }
+.rs-section .rs-ticks small {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.research .rs-section input:invalid {
+  outline: 1px solid #cb6332;
+}
+.research .rs-section input[aria-label='地图切点'] {
+  max-width: 150px;
+}
+
 .research .rg-modal label input[type='file'] {
   opacity: 0;
   position: absolute;
   width: 1px;
   height: 1px;
 }
-.research .rg-modal .rg-check {
-  display: flex;
-  justify-content: flex-start;
+.research .rg-modal .ms-input:focus-within {
+  outline: 1px solid var(--accent);
 }
-.research .rg-modal details summary span {
-  color: var(--accent);
+.research .rg-modal .rg-check input[type='checkbox'] {
+  appearance: auto;
+  position: static;
+  height: 15px;
+  width: 15px;
+  margin: 0 5px 0 0;
+}
+.research .rg-summary > div b {
+  font-size: 18px;
+  font-weight: 600;
+}
+.research .rg-summary > button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+  text-align: left;
 }
 .research .rg-modal .rg-field input {
   max-width: none;
 }
-.rg-home button:focus-visible,
-.rg-home a:focus-visible,
-.rg-modal button:focus-visible {
-  outline: 2px solid #1ca7aa;
-  outline-offset: 2px;
-}
-
-.research .rg-modal .rg-pair label.rg-check {
-  justify-content: flex-start;
-  gap: 6px;
-}
-.research .rg-modal .rg-pair label.rg-check input {
-  flex: none;
-}
-.research .rg-figure > svg {
-  mask-image: linear-gradient(to right, transparent, #000 9%, #000 95%, transparent);
-}
-.research .rg-figure .rg-caption {
-  bottom: 10px;
-}
-.rg-start .rg-home .rg-intro h2 {
-  font-size: clamp(26px, 2.45vw, 38px);
-}
-.rg-start .rg-home .rg-intro p {
-  font-size: 15px;
-  line-height: 1.87;
-}
-.rg-modal [role='alert'] {
-  font-weight: 600;
-}
-.rg-history section {
-  min-width: 0;
-}
-.rg-start .rg-history section button {
-  white-space: normal;
+.research .rg-modal details summary span {
+  color: var(--accent);
 }

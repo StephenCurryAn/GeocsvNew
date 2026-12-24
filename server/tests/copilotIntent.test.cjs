@@ -82,3 +82,21 @@ test('workflow questions use the same number of groups as the editor', async () 
   assert.throws(() => ruleIntent('改成11档'));
   assert.throws(() => ruleIntent('改成五分位或六分位'));
 });
+
+test('advanced classification requests create validated branch parameters', async () => {
+  for (const [phrase, method] of [
+    ['改用自然断点', 'jenks'],
+    ['按标准差分级', 'stddev'],
+    ['换成头尾断裂', 'headtail'],
+    ['改为等距', 'equal'],
+  ]) {
+    const intent = ruleIntent(phrase);
+    assert.deepEqual(intent.patch.rowBins, { method });
+    assert.deepEqual(intent.patch.colBins, { method });
+  }
+  const result = await planIntent('改用自然断点', current, 'local', [
+    { key: 'extra_aaaaaaaaaaaaaaaa', type: 'number', label: '点位数' },
+  ]);
+  assert.equal(result.intent.patch.rowBins.method, 'jenks');
+  assert.throws(() => ruleIntent('改成自然断点或标准差'));
+});

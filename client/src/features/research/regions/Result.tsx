@@ -101,9 +101,9 @@ export function RegionalResult({
     <>
       {!initialPanel && (
         <section className="rs-section rg-summary">
-          <h3>区域统计</h3>
+          <h3>{region.sample ? '芝加哥市 · 2024 年 1 月' : '区域统计'}</h3>
           <div>
-            <b>{s.matched || 0}</b> / {s.total} 条已归属
+            <b>{(s.matched || 0).toLocaleString('zh-CN')}</b> / {s.total.toLocaleString('zh-CN')} 条已归属
           </div>
           <button onClick={() => open('records')}>{focus.name} · 查点位原始行 ↗</button>
           <button onClick={() => open('records', 'issues')}>

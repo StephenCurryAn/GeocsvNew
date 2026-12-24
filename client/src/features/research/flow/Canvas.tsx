@@ -1,3 +1,6 @@
+import { api, type Definition } from '../regions/data';
+import { Modal } from '../regions/Setup';
+import { roles, steps } from '../regions/data';
 import type { Region } from '../regions/data';
 import { memo, useState, useRef, type CSSProperties } from 'react';
 import {
@@ -83,7 +86,8 @@ const Operator = memo(function Operator({ data: d }: NodeProps<DiagramNode>) {
 const nodeTypes = { operator: Operator };
 type Props = {
   region?: Region;
-  prepare: () => void;
+  measure?: Definition;
+  runId: string;
   g: Graph;
   outputs: Outputs;
   pastOutputs: Outputs;
@@ -108,7 +112,8 @@ type Props = {
 };
 export function Canvas({
   region,
-  prepare,
+  measure,
+  runId,
   g,
   outputs,
   pastOutputs,
@@ -191,8 +196,8 @@ export function Canvas({
 
   return (
     <div className="wf-canvas">
-      {region && showSource ? (
-        <Sources region={region} prepare={prepare} />
+      {(measure || region) && showSource ? (
+        <ToolGraph plan={measure ?? region!.plan} runId={runId} />
       ) : (
         <>
           <ReactFlow<DiagramNode>
@@ -271,7 +276,7 @@ export function Canvas({
           </div>
         </>
       )}
-      {region && (
+      {(region || measure) && (
         <button className="rg-source-toggle" onClick={() => expand(!showSource)}>
           {showSource ? '返回分析分支' : '展开输入流程'}
         </button>
@@ -280,60 +285,188 @@ export function Canvas({
   );
 }
 
-function Sources({ region, prepare }: { region: Region; prepare: () => void }) {
-  const { plan, config: c } = region;
+function ToolGraph({ plan, runId }: { plan: Definition; runId: string }) {
   const labels: Record<string, string> = {
-    areas: '区域边界',
-    points: '点位记录',
-    population: '人口表',
+    ...steps,
     matched: '空间连接',
-    count: c.point.id ? '编号去重计数' : '按行计数',
+    count: plan.parameters.deduplicate ? '按编号计数' : '逐行计数',
     joined: '关联人口',
-    rate: '每 ' + c.per + ' 人点位数',
+    rate: '每 ' + plan.parameters.per + ' 人点位数',
   };
+  const [selected, choose] = useState<string[]>([]);
+  const [modal, open] = useState(false),
+    [name, rename] = useState(''),
+    [state, notice] = useState(''),
+    [busy, wait] = useState(false);
+  const origin = useRef<{ x: number; y: number }>();
+  const graph = useRef<Pick<ReactFlowInstance, 'getNodes' | 'screenToFlowPosition'>>();
+  const needed = new Set(selected);
+  const mode = selected.includes('rate') || selected.includes('joined') ? 'rate' : 'count';
+  if (plan.mode !== 'spatial' && selected.length) needed.add(mode);
+  for (const node of [...plan.steps].reverse())
+    if (needed.has(node.id)) Object.values(node.inputs).forEach((k) => needed.add(k));
   const positions: Record<string, number[]> = {
-    areas: [0, 0],
-    points: [0, 114],
-    population: [390, 0],
-    matched: [195, 114],
-    count: [390, 114],
-    joined: [585, 114],
-    rate: [780, 114],
+    areas: [0, 128],
+    points: [0, 252],
+    matched: [192, 252],
+    count: [386, 252],
+    population: [386, 128],
+    joined: [580, 252],
+    rate: [774, 252],
+    lines: [0, 0],
+    targets: [0, 220],
+    firstGrid: [0, 344],
+    lastGrid: [0, 442],
+    clip: [202, 0],
+    length: [404, 0],
+    density: [606, 0],
+    nearest: [202, 195],
+    first: [202, 327],
+    last: [202, 442],
+    change: [404, 379],
   };
   const nodes = [...plan.inputs, ...plan.steps.map((s) => s.id)].map((id) => ({
     id,
-    data: { label: labels[id] },
+
     position: { x: positions[id][0], y: positions[id][1] },
+    data: { label: roles[id] || labels[id] },
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
     style: {
-      border: '1px solid var(--accent)',
-      borderRadius: 8,
+      background: needed.has(id) ? 'var(--pale)' : 'var(--panel)',
       color: 'var(--ink)',
-      background: 'var(--panel)',
-      padding: '14px',
+      border:
+        (selected.includes(id) ? '2px' : '1px') +
+        ' solid ' +
+        (needed.has(id) ? 'var(--accent)' : 'var(--border)'),
+      borderRadius: 5,
+      padding: '15px 7px',
     },
   }));
-  const edges = plan.steps.flatMap((s) =>
-    Object.entries(s.inputs).map(([port, source]) => ({
-      id: s.id + port,
+  const edges = plan.steps.flatMap((n) =>
+    Object.values(n.inputs).map((source) => ({
+      id: n.id + '-' + source,
       source,
-      target: s.id,
-      style: { stroke: 'var(--accent)', strokeWidth: 2 },
-      markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--accent)' },
+      target: n.id,
+      markerEnd: { type: MarkerType.ArrowClosed },
+      style: { stroke: needed.has(n.id) ? 'var(--accent)' : '#899eae', strokeWidth: 1.6 },
     })),
   );
+  async function save() {
+    wait(true);
+    try {
+      const t = await api<{ version: number }>('/tools', { runId, name, steps: selected, mode });
+      notice('已保存 v' + t.version + ' · 开始页可重新绑定');
+      open(false);
+    } catch (e) {
+      notice((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
   return (
-    <ReactFlow
-      nodes={nodes}
-      edges={edges}
-      fitView
-      fitViewOptions={{ padding: 0.16 }}
-      nodesConnectable={false}
-      nodesDraggable={false}
-      onNodeClick={prepare}
-    >
-      <Background gap={20} />
-    </ReactFlow>
+    <>
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        fitView
+        fitViewOptions={{ padding: 0.25, maxZoom: 1.18 }}
+        nodesConnectable={false}
+        nodesDraggable={false}
+        deleteKeyCode={null}
+        selectionOnDrag
+        panOnDrag={[1, 2]}
+        onNodeClick={(_, n) => {
+          if (labels[n.id]) {
+            notice('');
+            choose((ids) => (ids.includes(n.id) ? ids.filter((k) => k !== n.id) : [...ids, n.id]));
+          }
+        }}
+        onInit={(instance) => {
+          graph.current = instance;
+        }}
+        onPointerDownCapture={(e) => {
+          origin.current = { x: e.clientX, y: e.clientY };
+        }}
+        onSelectionStart={() => notice('')}
+        onSelectionEnd={(e) => {
+          const instance = graph.current;
+          if (!instance || !origin.current) return;
+          const a = instance.screenToFlowPosition(origin.current);
+          const b = instance.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+          const ids = instance
+            .getNodes()
+            .filter((n) => {
+              if (!labels[n.id]) return false;
+              const x = n.position.x + (n.measured?.width ?? 150) / 2,
+                y = n.position.y + (n.measured?.height ?? 50) / 2;
+              return (
+                x >= Math.min(a.x, b.x) &&
+                x <= Math.max(a.x, b.x) &&
+                y >= Math.min(a.y, b.y) &&
+                y <= Math.max(a.y, b.y)
+              );
+            })
+            .map((n) => n.id);
+          choose(ids);
+          origin.current = undefined;
+        }}
+      >
+        <Background gap={20} />
+      </ReactFlow>
+      <div className="wf-tray wf-tools">
+        <button onClick={() => choose([])} disabled={!selected.length}>
+          清除
+        </button>
+        <button
+          disabled={!selected.length}
+          onClick={() => {
+            notice('');
+            rename(
+              plan.mode !== 'spatial'
+                ? mode === 'rate'
+                  ? '按人口标准化点位数'
+                  : '按区域统计点位'
+                : selected.map((id) => labels[id]).join(' · '),
+            );
+            open(true);
+          }}
+        >
+          封装所选步骤 {selected.length || ''}
+        </button>
+        <span>{state || (!selected.length ? '点选或框选算子' : '已包含上游依赖')}</span>
+      </div>
+      {modal && (
+        <Modal title="保存复合工具" close={() => open(false)}>
+          <main>
+            <label>
+              工具名称
+              <input value={name} onChange={(e) => rename(e.target.value)} />
+            </label>
+            <p>
+              输入{' '}
+              {plan.inputs
+                .filter((id) => needed.has(id))
+                .map((id) => roles[id])
+                .join(' + ')}
+            </p>
+            <p>
+              计算{' '}
+              {plan.steps
+                .filter((s) => needed.has(s.id))
+                .map((s) => labels[s.id])
+                .join('、')}
+            </p>
+            {state && <p role="alert">{state}</p>}
+          </main>
+          <footer>
+            <button onClick={() => open(false)}>取消</button>
+            <button className="rg-action" disabled={busy || !name.trim()} onClick={save}>
+              保存新版本
+            </button>
+          </footer>
+        </Modal>
+      )}
+    </>
   );
 }

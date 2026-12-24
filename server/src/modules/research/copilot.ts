@@ -72,8 +72,8 @@ export function compile(g: Graph, base: string, previous: string | undefined, in
     return { graph: g, left: ref, right };
   }
   const params = { ...ref.params, ...intent.patch } as Current;
-  if (intent.patch?.k || intent.patch?.row) delete params.rowBins;
-  if (intent.patch?.k || intent.patch?.col) delete params.colBins;
+  if ((intent.patch?.k || intent.patch?.row) && !intent.patch?.rowBins) delete params.rowBins;
+  if ((intent.patch?.k || intent.patch?.col) && !intent.patch?.colBins) delete params.colBins;
   if (params.row === params.col && params.row !== '__all') throw Error('行列指标必须不同，请明确另一维度。');
   const min = intent.min ?? threshold(g, ref);
   const path = intent.clearFilters ? [] : chain(g, ref).map((n) => n.params as Filter);
@@ -155,8 +155,7 @@ export function evidence(
     const sample = out.cells.flatMap((c) => c.codes.map((k) => rows.get(k)![params.metric]));
     const overall = sample.length ? sample.reduce((x, y) => x + y, 0) / sample.length : null;
     const failed = chain(graph, node).find((s) => !outputs[s.id]?.codes?.includes(unitCode))?.params as
-      | Filter
-      | undefined;
+      Filter | undefined;
     return {
       node: node.id,
       tag: tag(branches(graph).findIndex((n) => n.id === node.id)),

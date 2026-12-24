@@ -1,3 +1,4 @@
+import { binMethods, type BinMethod } from './pivot';
 import { Start } from './regions/Start';
 import { RegionalResult } from './regions/Result';
 import type { Region } from './regions/data';
@@ -224,10 +225,18 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
       run.binding?.generic && numeric.length
         ? {
             ...defaultView,
-            points: run.binding.mode === 'region',
-            solid: run.binding.mode !== 'region',
-            color: numeric[0].key as View['color'],
-            height: numeric[0].key as View['height'],
+            points: run.binding.mode === 'region' && (run.binding.summary?.total ?? 0) < 3000,
+            solid: true,
+            color: (run.binding.mode === 'region'
+              ? (numeric.find((f) => f.label === '每百平方公里点位数') ?? numeric[0])
+              : numeric[0]
+            ).key as View['color'],
+            height: (run.binding.mode === 'spatial'
+              ? (numeric.find((f) => f.label === '线网密度') ??
+                numeric.find((f) => f.label === '末期分类占比') ??
+                numeric[0])
+              : numeric[0]
+            ).key as View['height'],
           }
         : defaultView,
     );
@@ -246,7 +255,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     [active, highlight] = useState(false),
     [brush, frame] = useState<string[]>([]);
   const [left, openL] = useState(innerWidth >= 1000),
-    [right, openR] = useState(!region && innerWidth >= 800),
+    [right, openR] = useState(innerWidth >= 800),
     [bottom, openB] = useState(true);
   const [compare, split] = useState(false),
     [tab, setTab] = useState(0),
@@ -534,28 +543,41 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           {(
             [
               ['units', binding?.generic ? '统计单元' : '街镇形态', Boxes],
-              ['baseMap', '道路与行政边界', Route],
+              ['baseMap', '地理底图', Route],
               ['labels', '地理注记', MapIcon],
             ] as const
-          )
-            .filter(([key]) => key !== 'baseMap' || !region)
-            .map(([key, name, Icon]) => (
-              <button
-                className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
-                key={key}
-                onClick={() => draw({ [key]: !view[key] })}
+          ).map(([key, name, Icon]) => (
+            <button
+              className={'rs-layer ' + (key === 'units' ? 'chosen' : '')}
+              key={key}
+              onClick={() => draw({ [key]: !view[key] })}
+            >
+              <Icon />
+              {name}
+              {key === 'units' && <small>{rows.length}</small>}
+              {view[key] ? <Eye /> : <EyeOff />}
+            </button>
+          ))}
+          {view.baseMap && (
+            <label>
+              底图来源
+              <select
+                aria-label="底图来源"
+                value={view.provider ?? (pack.bounds ? 'ofm' : 'local')}
+                onChange={(e) => draw({ provider: e.target.value as View['provider'] })}
               >
-                <Icon />
-                {name}
-                {key === 'units' && <small>{rows.length}</small>}
-                {view[key] ? <Eye /> : <EyeOff />}
-              </button>
-            ))}
+                <option value="local">离线地图</option>
+                <option value="ofm">OpenFreeMap</option>
+                <option value="tianditu-vector">天地图</option>
+                {import.meta.env.VITE_PROTOMAPS_API_KEY && <option value="protomaps">Protomaps</option>}
+              </select>
+            </label>
+          )}
           {region && (
             <button className="rs-layer" onClick={() => draw({ points: !view.points })}>
               <Crosshair />
               已归属点位{' '}
-              <small>{region.summary.matched > 30000 ? '前 3 万条' : region.summary.matched || 0}</small>
+              <small>{region.summary.matched > 100000 ? '前 10 万条' : region.summary.matched || 0}</small>
               {view.points ? <Eye /> : <EyeOff />}
             </button>
           )}
@@ -654,16 +676,50 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                   grading:
                     e.target.value === 'default'
                       ? undefined
-                      : { method: e.target.value as 'equal' | 'quantile', k: view.grading?.k ?? 5 },
+                      : {
+                          method: e.target.value as BinMethod,
+                          k: view.grading?.k ?? 5,
+                          ...(e.target.value === 'manual'
+                            ? { cuts: mapScale.cuts.length ? mapScale.cuts.slice(0, 9) : [0] }
+                            : {}),
+                        },
                 })
               }
             >
               <option value="default">默认</option>
-              <option value="equal">等距</option>
-              <option value="quantile">分位数</option>
+              {Object.entries(binMethods).map(([k, v]) => (
+                <option value={k} key={k}>
+                  {v}
+                </option>
+              ))}
             </select>
           </label>
-          {view.grading && (
+          {view.grading?.method === 'manual' && (
+            <label>
+              切点
+              <input
+                key={String(view.color)}
+                aria-label="地图切点"
+                defaultValue={view.grading.cuts?.join(', ')}
+                onChange={(e) => {
+                  const cuts = e.target.value
+                    .trim()
+                    .split(/[,，\s]+/)
+                    .map(Number);
+                  const ok =
+                    e.target.value.trim() !== '' &&
+                    cuts.length <= 9 &&
+                    cuts.every((x, i) => Number.isFinite(x) && (!i || x > cuts[i - 1]));
+                  e.target.setCustomValidity(ok ? '' : '请输入 1 至 9 个递增数值');
+                  if (ok) draw({ grading: { method: 'manual', cuts, k: cuts.length + 1 } });
+                }}
+                onBlur={(e) => {
+                  e.target.reportValidity();
+                }}
+              />
+            </label>
+          )}
+          {view.grading && view.grading.method !== 'manual' && (
             <label>
               地图档数
               <select
@@ -671,7 +727,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                 value={view.grading.k}
                 onChange={(e) => draw({ grading: { ...view.grading!, k: +e.target.value } })}
               >
-                {[2, 3, 4, 5].map((k) => (
+                {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => (
                   <option key={k}>{k}</option>
                 ))}
               </select>
@@ -707,7 +763,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             知识资料
           </button>
           <button onClick={info}>口径与血缘</button>
-          {region && <button onClick={exportRows}>导出区域指标 CSV</button>}
+          {binding?.generic && <button onClick={exportRows}>导出区域指标 CSV</button>}
         </div>
         {!binding?.generic && (
           <div className="rs-run">
@@ -1000,7 +1056,6 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                       </button>
                     )}
                   </div>
-                  <div className="rs-credit">© OpenStreetMap contributors · DataV.GeoAtlas · 研究参考面</div>
                 </div>
                 <section className={'rs-dock' + (bottom ? '' : ' closed')}>
                   <div className="rs-row rs-tabbar">
@@ -1239,12 +1294,16 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                           ? '按编号 ' + region.config.point.id + ' 去重。'
                           : '每条记录计一次。') +
                         (region.config.population ? '点位数 ÷ 人口 × ' + region.config.per : '')
-                      : binding.mode === 'join'
-                        ? '指标来自 CSV 编码挂接，未重算原始栅格。'
-                        : '三期共同有效像元，建成类别 ' +
-                          binding.built +
-                          '，排除类别 ' +
-                          (binding.excluded.join('、') || '无')}
+                      : binding.mode === 'spatial'
+                        ? 'EPSG:' +
+                          binding.epsg +
+                          ' · 区内线段按源要素累加。距离从区域内部代表点量到最近要素。占比按有效像元中心统计。'
+                        : binding.mode === 'join'
+                          ? '指标来自 CSV 编码挂接，未重算原始栅格。'
+                          : '三期共同有效像元，建成类别 ' +
+                            binding.built +
+                            '，排除类别 ' +
+                            (binding.excluded.join('、') || '无')}
                   </p>
                   {binding.refs?.map((a) => (
                     <p key={a.id}>

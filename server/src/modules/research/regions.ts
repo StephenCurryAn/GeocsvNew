@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { installSpatialTools, subsetPlan } from './spatialTools';
 import { pointInAreaPredicate } from '../spatialPivot/plan';
 import { Router, type Request, type Response } from 'express';
 import type { Pool, PoolClient } from 'pg';
@@ -265,6 +268,7 @@ async function compute(db: PoolClient, id: string, source: Source, c: Config) {
     ...(c.population ? ['人口', c.per === 10000 ? '每万人点位数' : '每 ' + c.per + ' 人点位数'] : []),
     '区域面积',
     '区域名称',
+    '每百平方公里点位数',
     ...separate.map((k) => '点位 · ' + k),
   ];
   if (names.some((n) => n.length > 200)) throw Error('类别字段过长，请选择简短的分类字段');
@@ -272,7 +276,16 @@ async function compute(db: PoolClient, id: string, source: Source, c: Config) {
     Object.fromEntries(names.map((n) => [n, n === '区域名称' ? '名称' : '1'])),
   ]).map((f) => ({
     ...f,
-    unit: f.label === '区域面积' ? 'km²' : f.label === '人口' ? '人' : f.label === '区域名称' ? '' : '个',
+    unit:
+      f.label === '区域面积'
+        ? 'km²'
+        : f.label === '每百平方公里点位数'
+          ? '个/100 km²'
+          : f.label === '人口'
+            ? '人'
+            : f.label === '区域名称'
+              ? ''
+              : '个',
   }));
   const metrics = rows.map((r) => {
     const values = [
@@ -280,6 +293,7 @@ async function compute(db: PoolClient, id: string, source: Source, c: Config) {
       ...(c.population ? [r.population, r.rate] : []),
       r.area,
       r.name,
+      r.area > 0 ? (100 * r.count) / r.area : null,
       ...separate.map((k) => groupCounts.get(r.code)?.get(k) ?? 0),
     ];
     return {
@@ -354,7 +368,44 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       const id = randomUUID();
       let source: Source, sourceId: string, c: Config;
       await db.query('BEGIN');
-      if (req.params.id) {
+      const isChicago = req.path === root + '/chicago';
+      let sample = '';
+      if (isChicago) {
+        sample = 'chicago-311-202401';
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [sample]);
+        const known = await db.query(
+          "SELECT id FROM geocsv_research_runs WHERE binding->>'sample'=$1 AND status='succeeded' ORDER BY created_at LIMIT 1",
+          [sample],
+        );
+        if (known.rowCount) {
+          await db.query('COMMIT');
+          res.json({ runId: known.rows[0].id });
+          return;
+        }
+        const dir = path.resolve(process.env.CHICAGO_311_DIR || '../../00-integration/.tmp/chicago311');
+        const read = async (file: string) =>
+          readFile(path.join(dir, file)).catch(() => {
+            throw Error('芝加哥 311 原始数据未安装，请配置 CHICAGO_311_DIR');
+          });
+        source = {
+          boundaries: geo(await read('Chicago-community-areas.geojson')),
+          points: geo(await read('Chicago-311-2024-01.geojson'), true),
+          csv: false,
+          population: [],
+        };
+        if (source.boundaries.length !== 77 || source.points.length !== 89807)
+          throw Error('芝加哥数据包数量不符');
+        c = config(
+          {
+            title: '芝加哥 · 311 服务请求',
+            boundary: { code: 'community_id', name: 'community' },
+            point: { category: 'category' },
+          },
+          source,
+        );
+        sourceId = randomUUID();
+        await db.query('INSERT INTO geocsv_region_sources VALUES ($1,$2)', [sourceId, source]);
+      } else if (req.params.id) {
         const prev = (
           await db.query(
             `SELECT s.id,s.source,r.binding FROM geocsv_region_sources s JOIN geocsv_region_runs rr ON s.id=rr.source_id JOIN geocsv_research_runs r ON rr.run_id=r.id WHERE r.id=$1`,
@@ -363,6 +414,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         ).rows[0];
         if (!prev) throw Error('原始输入不存在');
         source = prev.source;
+        if (prev.binding.sample) sample = 'chicago-311-filtered';
         sourceId = prev.id;
         c = config({ ...prev.binding.config, ...req.body.config }, source);
       } else {
@@ -388,6 +440,11 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       await db.query("INSERT INTO geocsv_research_runs(id,status) VALUES($1,'running')", [id]);
       await db.query('INSERT INTO geocsv_region_runs VALUES($1,$2)', [id, sourceId]);
       const result = await compute(db, id, source, c);
+      if (sample)
+        await db.query(
+          "UPDATE geocsv_research_runs SET binding=binding||jsonb_build_object('sample',$2::text) WHERE id=$1",
+          [id, sample],
+        );
       await db.query('COMMIT');
       res.status(201).json(result);
     } catch (e) {
@@ -407,6 +464,8 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
     run,
   );
   r.post(root + '/:id/recompute', run);
+  r.post(root + '/chicago', run);
+  installSpatialTools(r, root, pool);
   r.get(
     root,
     guard(async (_req, res) => {
@@ -423,7 +482,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
     root + '/:id/points',
     guard(async (req, res) => {
       const pts = await pool.query(
-        "SELECT x,y,unit_code FROM geocsv_region_records WHERE run_id=$1 AND status='matched' ORDER BY seq LIMIT 30000",
+        "SELECT x,y,unit_code FROM geocsv_region_records WHERE run_id=$1 AND status='matched' ORDER BY seq LIMIT 100000",
         [req.params.id],
       );
       res.json(pts.rows);
@@ -463,16 +522,16 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         name = text(req.body.name);
       const c = (
         await pool.query(
-          `SELECT binding->'config' AS c FROM geocsv_research_runs WHERE id=$1 AND binding->>'mode'='region'`,
+          `SELECT binding FROM geocsv_research_runs WHERE id=$1 AND binding->>'mode' IN ('region','spatial')`,
           [runId],
         )
-      ).rows[0]?.c;
+      ).rows[0]?.binding;
+      const spatial = c?.mode === 'spatial';
       if (
         !name ||
         name.length > 60 ||
         !c ||
-        !['count', 'rate'].includes(mode) ||
-        (mode === 'rate' && !c.population)
+        (!spatial && (!['count', 'rate'].includes(mode) || (mode === 'rate' && !c.config.population)))
       )
         throw Error('请检查工具名称与输入');
       const db = await pool.connect();
@@ -481,7 +540,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['tool:' + name]);
         const result = await db.query(
           'INSERT INTO geocsv_region_tools(id,name,version,definition) SELECT $1,$2,coalesce(max(version),0)+1,$3 FROM geocsv_region_tools WHERE name=$2 RETURNING *',
-          [randomUUID(), name, regionPlan(c, mode)],
+          [randomUUID(), name, spatial ? subsetPlan(c.plan, req.body.steps) : regionPlan(c.config, mode)],
         );
         await db.query('COMMIT');
         res.status(201).json(result.rows[0]);

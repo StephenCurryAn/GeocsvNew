@@ -198,7 +198,6 @@ export function BranchCompare({
                       ))}
                       {solid && <small>高度 · {fieldInfo(model.height, schema)[0]}</small>}
                     </div>
-                    <span className="wf-credit">© OpenStreetMap · DataV.GeoAtlas</span>
                   </div>
                 </>
               )}

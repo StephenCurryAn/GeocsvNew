@@ -1,3 +1,4 @@
+import { createMoranStudy } from './moranStudy';
 import { evidenceRouter } from './evidenceRouter';
 import { createFlowRouter } from './flowRouter';
 import { Router } from 'express';
@@ -35,6 +36,7 @@ export function createResearchRouter(pool: Pool) {
   router.use(catalogRouter(pool, init));
   router.use(createFlowRouter(pool, init));
   router.use(createRegionsRouter(pool, init));
+  router.use(createMoranStudy(pool, init));
   const latest = async (runId?: string) => {
     await init();
     const client = await pool.connect();

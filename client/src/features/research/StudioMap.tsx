@@ -1,3 +1,4 @@
+import { loadBasemap } from '../map/basemaps';
 import { useEffect, useRef, useState } from 'react';
 import { Map as GLMap, Marker, ScaleControl, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -60,7 +61,7 @@ const shades: Record<string, Paint> = {
   route: ['line-color', '#c4ccd6', '#22526a'],
   wf: ['line-color', '#527d9c', '#91b6df'],
 };
-function basemap(dark: boolean): StyleSpecification {
+function basemap(dark: boolean, bounds?: number[]): StyleSpecification {
   const layers: StyleSpecification['layers'] = [];
   for (const [id, [prop, day, night]] of Object.entries(shades)) {
     const color = dark ? night : day;
@@ -92,12 +93,125 @@ function basemap(dark: boolean): StyleSpecification {
         },
       });
   }
+  if (bounds) {
+    const chi = bounds[0] < -87.3 && bounds[2] > -88.3 && bounds[1] < 42.2 && bounds[3] > 41.4;
+    const wf = bounds[0] > 116 && bounds[2] < 122 && bounds[1] > 34 && bounds[3] < 38.5;
+    if (!wf) {
+      for (const layer of layers)
+        if ('source' in layer && ['land', 'water'].includes(layer.id)) {
+          layer.source = 'world';
+          if (layer.id === 'land' && layer.type === 'fill') layer.filter = ['==', ['get', 'kind'], 'land'];
+        }
+      return {
+        version: 8,
+        sources: {
+          world: { type: 'geojson', data: location.origin + '/atlas/world.geojson', maxzoom: 8 },
+          context: {
+            type: 'geojson',
+            data: chi
+              ? location.origin + '/atlas/chicago.geojson'
+              : { type: 'FeatureCollection', features: [] },
+            maxzoom: 13,
+          },
+        },
+        layers: [
+          ...layers,
+          {
+            id: 'lakes',
+            type: 'fill',
+            source: 'context',
+            filter: ['==', ['get', 'kind'], 'water'],
+            paint: { 'fill-color': dark ? '#14405c' : '#c4dff2' },
+          },
+        ],
+      };
+    }
+  }
   return {
     version: 8,
     sources: {
       context: { type: 'geojson', data: location.origin + '/research/context.geojson', maxzoom: 10 },
     },
     layers,
+  };
+}
+function openMap(dark: boolean): StyleSpecification {
+  const line = dark ? '#31546b' : '#ccd6dd',
+    water = dark ? '#144362' : '#b6daea';
+  return {
+    version: 8,
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: { planet: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+    layers: [
+      {
+        id: 'park',
+        source: 'planet',
+        'source-layer': 'park',
+        type: 'fill',
+        paint: { 'fill-color': dark ? '#174345' : '#c5decf', 'fill-opacity': 0.62 },
+      },
+      {
+        id: 'water',
+        source: 'planet',
+        'source-layer': 'water',
+        type: 'fill',
+        paint: { 'fill-color': water },
+      },
+      {
+        id: 'rivers',
+        source: 'planet',
+        'source-layer': 'waterway',
+        type: 'line',
+        paint: { 'line-color': water, 'line-width': 1.4 },
+      },
+      {
+        id: 'streets',
+        source: 'planet',
+        'source-layer': 'transportation',
+        type: 'line',
+        paint: {
+          'line-color': line,
+          'line-opacity': 0.68,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.18, 11, 0.68, 16, 2.3],
+        },
+      },
+      {
+        id: 'roads',
+        source: 'planet',
+        'source-layer': 'transportation',
+        type: 'line',
+        filter: ['in', 'class', 'motorway', 'primary', 'trunk'],
+        paint: {
+          'line-color': dark ? '#487086' : '#acbbc9',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 11, 1.4, 16, 3],
+        },
+      },
+      {
+        id: 'boundary',
+        source: 'planet',
+        'source-layer': 'boundary',
+        type: 'line',
+        paint: { 'line-dasharray': [4, 3], 'line-color': line, 'line-width': 1.3 },
+      },
+      {
+        id: 'city',
+        source: 'planet',
+        'source-layer': 'place',
+        type: 'symbol',
+        filter: ['in', 'class', 'city', 'town', 'village', 'suburb'],
+        layout: {
+          'text-field': ['coalesce', ['get', 'name:zh'], ['get', 'name']],
+          'text-size': 12,
+          'text-font': ['Noto Sans Regular'],
+          'text-padding': 16,
+        },
+        paint: {
+          'text-color': dark ? '#a5bed0' : '#496883',
+          'text-halo-width': 1,
+          'text-halo-color': dark ? '#062036' : '#f6fafc',
+        },
+      },
+    ],
   };
 }
 function camera(map: GLMap, solid: boolean, bounds?: number[]) {
@@ -114,7 +228,7 @@ function camera(map: GLMap, solid: boolean, bounds?: number[]) {
       },
     );
     if (fit?.center && fit.zoom !== undefined)
-      return { center: fit.center, zoom: fit.zoom, pitch: solid ? 40 : 0, bearing: solid ? -10 : 0 };
+      return { center: fit.center, zoom: fit.zoom, pitch: solid ? 48 : 0, bearing: solid ? -18 : 0 };
   }
   const { clientWidth: w, clientHeight: h } = map.getContainer();
   return {
@@ -140,7 +254,7 @@ function elevationModel(p: MapProps) {
   const max = v.period !== undefined ? 100 : Math.max(0.0001, ...values);
   const bounds = pack.bounds;
   const lift = bounds
-    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 104))
+    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 245))
     : 215;
   return (u: Unit) =>
     v.solid && Number.isFinite(u[v.height]) ? (Math.max(0, u[v.height]) / max) * v.lift * lift : 0;
@@ -167,7 +281,7 @@ function createLayers(p: MapProps) {
   const elevation = elevationModel(p);
   const bounds = pack.bounds;
   const lift = bounds
-    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 104))
+    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 245))
     : 215;
   const height = (f: Shape) => {
     const u = units.get(f.properties.code);
@@ -192,12 +306,14 @@ function createLayers(p: MapProps) {
               d.y,
               v.units && units.has(d.unit_code) ? elevation(units.get(d.unit_code)!) + lift : 0,
             ],
-            getRadius: pack.rows.length > 200 ? 2.3 : 3.5,
+            getRadius: (_d, { data }) =>
+              (data as unknown[]).length > 2000 ? 0.82 : pack.rows.length > 200 ? 2.3 : 3.5,
             radiusUnits: 'pixels',
-            stroked: true,
+            stroked: false,
             getLineWidth: 1.2,
             lineWidthUnits: 'pixels',
-            getFillColor: [255, 239, 163, 249],
+            getFillColor: (_d, { data }) =>
+              (data as unknown[]).length > 2000 ? [255, 203, 83, 86] : [255, 207, 81, 215],
             getLineColor: [11, 47, 63, 220],
             updateTriggers: { getPosition: [v.units, v.height, v.solid, v.lift, pack.rows] },
           }),
@@ -205,7 +321,7 @@ function createLayers(p: MapProps) {
       : [];
   if (!v.units) return [...network, ...dots];
   const geo = new GeoJsonLayer<Shape['properties']>({
-    id: 'form',
+    id: v.solid ? 'form3D' : 'form',
     data: pack.features,
     pickable: true,
     extruded: v.solid,
@@ -214,7 +330,7 @@ function createLayers(p: MapProps) {
     getElevation: (f) => height(f as Shape),
     getFillColor: (f) => getFillColor(f as Shape),
     material: { ambient: 0.78, diffuse: 0.68, shininess: 12, specularColor: [12, 18, 24] },
-    transitions: { getElevation: 320, getFillColor: 180 },
+    transitions: pack.bounds ? undefined : { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
       getElevation: [v.period, v.height, v.lift, v.solid, pack.rows],
       getFillColor: [v.color, v.palette, v.grading, dark, selected, pack.rows],
@@ -261,6 +377,8 @@ export function StudioMap(props: MapProps) {
   const active = useRef<{ map: GLMap; overlay: MapLibreOverlay }>();
   const updateLabelsRef = useRef<() => void>(() => {});
   const refreshLabelsRef = useRef<() => void>(() => {});
+  const [live, setLive] = useState(false);
+  const [credit, setCredit] = useState('');
   const [error, setError] = useState('');
   const [brush, setBrush] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; u: Unit }>();
@@ -273,8 +391,10 @@ export function StudioMap(props: MapProps) {
     const { map, overlay } = ctx;
     if (prev.pack !== props.pack) refreshLabelsRef.current();
     updateLabelsRef.current();
-    if (prev.dark !== props.dark && map.getLayer('plain'))
-      map.setPaintProperty('plain', 'background-color', props.dark ? '#071726' : '#eff3f6');
+    if (map.getLayer('lakes') && (prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap)) {
+      map.setPaintProperty('lakes', 'fill-color', props.dark ? '#14405c' : '#c4dff2');
+      map.setLayoutProperty('lakes', 'visibility', props.view.baseMap ? 'visible' : 'none');
+    }
     if ((prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap) && map.getLayer('land')) {
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
         map.setPaintProperty(key, field, props.dark ? dark : light);
@@ -292,6 +412,74 @@ export function StudioMap(props: MapProps) {
     )
       overlay.setProps({ layers: createLayers(props) });
   }, [props]);
+  const provider = props.view.provider ?? (props.pack.bounds ? 'ofm' : 'local');
+  const b = props.pack.bounds;
+  const localCredit =
+    !b || (b[0] > 116 && b[2] < 122 && b[1] > 34 && b[3] < 38.5)
+      ? '© OpenStreetMap · DataV.GeoAtlas'
+      : b[0] < -87.3 && b[2] > -88.3 && b[1] < 42.2 && b[3] > 41.4
+        ? 'Natural Earth · US Census'
+        : 'Natural Earth';
+  useEffect(() => {
+    const map = active.current?.map;
+    if (!map || !live || !props.view.baseMap || provider === 'local') return;
+    const ctrl = new AbortController();
+    const installed: string[] = [],
+      sources: string[] = [];
+    let failed = false;
+    const remove = () => {
+      for (const l of installed) if (map.getLayer(l)) map.removeLayer(l);
+      for (const k of sources) if (map.getSource(k)) map.removeSource(k);
+    };
+    const fallback = () => {
+      if (ctrl.signal.aborted || failed) return;
+      failed = true;
+      setCredit('离线 · ' + localCredit);
+      queueMicrotask(() => {
+        if (!ctrl.signal.aborted) remove();
+      });
+    };
+    const onError = (e: { sourceId?: string }) => {
+      if (e.sourceId && sources.includes(e.sourceId)) fallback();
+    };
+    map.on('error', onError);
+    async function attach() {
+      if (!map) return;
+      const style: StyleSpecification =
+        provider === 'ofm'
+          ? openMap(props.dark)
+          : await loadBasemap(
+              provider === 'protomaps' ? 'protomaps-' + (props.dark ? 'dark' : 'light') : provider,
+              { apiBase: '/api', protomapsKey: import.meta.env.VITE_PROTOMAPS_API_KEY || '' },
+              ctrl.signal,
+            );
+      if (ctrl.signal.aborted) return;
+      if (style.glyphs) map.setGlyphs(style.glyphs);
+      if (typeof style.sprite === 'string') map.setSprite(style.sprite);
+      for (const [key, src] of Object.entries(style.sources)) {
+        sources.push(key);
+        map.addSource(key, src);
+      }
+      for (const layer of style.layers) {
+        if (layer.type === 'symbol' && !props.view.labels) continue;
+        map.addLayer({ ...layer, id: 'global-' + layer.id });
+        installed.unshift('global-' + layer.id);
+      }
+      setCredit(
+        provider === 'ofm'
+          ? 'OpenFreeMap · OpenMapTiles · © OpenStreetMap'
+          : provider === 'protomaps'
+            ? '© OpenStreetMap · Protomaps'
+            : '© 天地图',
+      );
+    }
+    void attach().catch(fallback);
+    return () => {
+      ctrl.abort();
+      map.off('error', onError);
+      if (active.current) remove();
+    };
+  }, [provider, live, props.dark, props.view.baseMap, props.view.labels, localCredit]);
   useEffect(() => {
     const c = active.current;
     // Only one synchronized map should drive the camera animation.
@@ -305,19 +493,7 @@ export function StudioMap(props: MapProps) {
     try {
       map = new GLMap({
         container: el,
-        style: p.pack.regionId
-          ? {
-              version: 8,
-              sources: {},
-              layers: [
-                {
-                  id: 'plain',
-                  type: 'background',
-                  paint: { 'background-color': p.dark ? '#071726' : '#eff3f6' },
-                },
-              ],
-            }
-          : basemap(p.dark),
+        style: basemap(p.dark, p.pack.bounds),
         attributionControl: false,
         center: [119.1, 36.51],
         zoom: 7,
@@ -357,16 +533,19 @@ export function StudioMap(props: MapProps) {
     });
     let localLabels: [string, number, number, string][] = [];
     let markers: Marker[] = [];
+    let places: typeof labels = [];
+    const ac = new AbortController();
     const refreshLabels = () => {
       markers.forEach((m) => m.remove());
       const pack = state.current.pack;
       localLabels = pack.bounds
         ? pack.rows.slice(0, 80).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
         : [];
-      markers = [...localLabels, ...(pack.regionId ? [] : labels)].map(([name, lon, lat, cls]) => {
+      markers = [...localLabels, ...(pack.bounds ? places : labels)].map(([name, lon, lat, cls]) => {
         const element = document.createElement('div');
         const text = document.createElement('span');
-        text.textContent = name;
+        text.textContent =
+          name === name.toUpperCase() ? name.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : name;
         element.appendChild(text);
         element.className = 'geo-label ' + cls;
         return new Marker({ element }).setLngLat([lon, lat]).addTo(map);
@@ -415,7 +594,12 @@ export function StudioMap(props: MapProps) {
           dy = top[1] - ground[1];
         const x = point.x + dx,
           y = point.y + dy;
-        const visible = !occupied.some(([a, b]) => Math.abs(a - x) < 65 && Math.abs(b - y) < 24);
+        const visible =
+          (i < localLabels.length ||
+            (latest.view.baseMap && (!latest.pack.bounds || latest.view.provider === 'local'))) &&
+          !occupied.some(
+            ([a, b]) => Math.abs(a - x) < (latest.pack.bounds ? 105 : 65) && Math.abs(b - y) < 26,
+          );
         element.style.visibility = visible ? 'visible' : 'hidden';
         const text = element.firstElementChild as HTMLElement | null;
         if (text) text.style.transform = 'translate(' + dx + 'px,' + (dy - 2) + 'px)';
@@ -423,6 +607,29 @@ export function StudioMap(props: MapProps) {
       }
     };
     updateLabelsRef.current = updateLabels;
+    if (p.pack.bounds)
+      void fetch('/atlas/places.json', { signal: ac.signal })
+        .then((r) => r.json())
+        .then((all: [string, number, number, number][]) => {
+          const [x, y, X, Y] = p.pack.bounds!;
+          if (ac.signal.aborted) return;
+          places = all
+            .filter(
+              ([, lng, lat]) =>
+                lng >= x - (X - x) &&
+                lng <= X + (X - x) &&
+                lat >= y - (Y - y) &&
+                lat <= Y + (Y - y) &&
+                !(lng > x && lng < X && lat > y && lat < Y),
+            )
+            .sort((a, b) => a[3] - b[3])
+            .slice(0, 24)
+            .map(([name, lng, lat]) => [name, lng, lat, 'city']);
+          refreshLabels();
+          updateLabels();
+        })
+        .catch(() => {});
+
     map.on('move', (e) => {
       updateLabels();
       if ('synced' in e) return;
@@ -444,6 +651,7 @@ export function StudioMap(props: MapProps) {
         el.dataset.rendered = 'true';
       });
       active.current = { map, overlay };
+      setLive(true);
       const latest = state.current;
       if (latest.view.solid !== p.view.solid) map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
@@ -455,7 +663,7 @@ export function StudioMap(props: MapProps) {
       overlay.setProps({ layers: createLayers(latest) });
       updateLabels();
       const pick = (x: number, y: number) => {
-        const f = overlay.pickObject({ x, y, layerIds: ['form'], radius: 2 })?.object;
+        const f = overlay.pickObject({ x, y, layerIds: ['form', 'form3D'], radius: 2 })?.object;
         return state.current.pack.rows.find((u) => u.code === f?.properties?.code);
       };
       map.on('click', (e) => {
@@ -483,6 +691,7 @@ export function StudioMap(props: MapProps) {
     });
     resize.observe(el);
     return () => {
+      ac.abort();
       resize.disconnect();
       p.maps.delete(map);
       active.current = undefined;
@@ -501,6 +710,9 @@ export function StudioMap(props: MapProps) {
   return (
     <div className={'rs-map' + (props.view.labels ? '' : ' no-labels')}>
       <div ref={host} className="rs-gl" />
+      {props.view.baseMap && (
+        <div className="rs-credit">{provider === 'local' ? localCredit : credit || localCredit}</div>
+      )}
       {props.label && <div className="rs-map-label">{props.label}</div>}
       {error && <div role="alert">{error}</div>}
       {tip && !brush && (

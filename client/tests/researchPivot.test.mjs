@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { axes, initial, metrics, pivot } from '../src/features/research/pivot.ts';
+import { axes, initial, metrics, pivot, defaultView, scale } from '../src/features/research/pivot.ts';
 
 test('zero, missing, tied values and even median stay distinct', () => {
   const rows = [0, 1, 1, 1, 2, NaN].map((base, i) => ({
@@ -57,4 +57,20 @@ test('all 480 supported field and aggregation combinations preserve 122 unique u
               assert.equal(all.length, 122);
               assert.equal(new Set(all).size, 122);
             }
+});
+
+test('advanced map grades use the same thresholds as analysis', () => {
+  const rows = [1, 2, 3, 30, 31, 32, 300, 301, 900].map((v) => ({ base: v }));
+  const map = scale(rows, { ...defaultView, color: 'base', grading: { method: 'jenks', k: 3 } });
+  assert.equal(map.cuts.length, 2);
+  assert.deepEqual(map.cuts, [32, 301]);
+  assert.equal(map.hex(rows[0]), map.hex(rows[5]));
+  assert.notEqual(map.hex(rows[5]), map.hex(rows[6]));
+  const manual = scale(rows, {
+    ...defaultView,
+    color: 'base',
+    grading: { method: 'manual', k: 3, cuts: [5, 100] },
+  });
+  assert.deepEqual(manual.cuts, [5, 100]);
+  assert.equal(manual.hex({ base: NaN }), '#9aa7b5');
 });

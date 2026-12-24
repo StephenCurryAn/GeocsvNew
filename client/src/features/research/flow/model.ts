@@ -1,4 +1,12 @@
-import { statLabels, fieldInfo, type DataField, initial, type Metric, type Plan } from '../pivot.ts';
+import {
+  binMethods,
+  statLabels,
+  fieldInfo,
+  type DataField,
+  initial,
+  type Metric,
+  type Plan,
+} from '../pivot.ts';
 export type Kind = 'source' | 'filter' | 'pivot' | 'diagnosis';
 export type Predicate = {
   field: Metric;
@@ -51,7 +59,7 @@ export function groupSummary(p: Plan) {
     b = p.colBins?.method ?? 'quantile';
   if (a === 'manual' || b === 'manual') return '自定义';
   if (a !== b) return p.k + ' 档混合';
-  return a === 'equal' ? p.k + ' 档等距' : quant(p.k);
+  return a === 'quantile' ? quant(p.k) : p.k + ' 档' + binMethods[a];
 }
 export const params = (step: Step, schema?: DataField[]) => {
   switch (step.kind) {
@@ -132,7 +140,10 @@ export function layout(g: Graph): Graph {
     pos.set(n.id, { x: d * 308, y });
     return y;
   }
-  place(g.nodes.find((n) => n.kind === 'source')!, 0);
+  place(
+    g.nodes.find((n) => n.kind === 'source')!,
+    0,
+  );
   return { nodes: g.nodes.map((n) => ({ ...n, ...pos.get(n.id) })) };
 }
 export function preset(p: Plan = initial, mode: 'sensitivity' | 'median' | 'roads' = 'sensitivity'): Graph {
