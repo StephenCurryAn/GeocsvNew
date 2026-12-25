@@ -1,4 +1,14 @@
-import { fieldInfo, formatNumber, groupAxis, aggregate, type Plan, type Unit, type DataField } from './pivot';
+import {
+  fieldInfo,
+  formatNumber,
+  groupAxis,
+  groupValue,
+  eventStats,
+  statLabels,
+  type Plan,
+  type Unit,
+  type DataField,
+} from './pivot';
 export function DynamicMatrix({
   rows,
   plan,
@@ -37,14 +47,10 @@ export function DynamicMatrix({
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(u);
   }
+  const decimals = rows.length >= 1000 ? 5 : 2;
   const unit = (key: string) => fieldInfo(key, fields)[1];
-  const values = [...cells.values()].map((items) =>
-    aggregate(
-      items.map((u) => u[plan.metric]),
-      plan.stat,
-    ),
-  );
-  const max = Math.max(...values.map(Math.abs), 0.000001);
+  const values = [...cells.values()].map((items) => groupValue(items, rows, plan.metric, plan.stat));
+  const max = Math.max(...values.filter(Number.isFinite).map(Math.abs), 0.000001);
   return (
     <div className="rg-matrix">
       {excluded > 0 && <small>{excluded} 个单元缺少分组或统计值，未计入</small>}
@@ -57,13 +63,15 @@ export function DynamicMatrix({
           <thead>
             <tr>
               <th>
-                {plan.stat === 'count'
-                  ? '有效数'
-                  : fieldInfo(plan.metric, fields).filter(Boolean).join(' · ')}
+                {eventStats.includes(plan.stat)
+                  ? statLabels[plan.stat]
+                  : plan.stat === 'count'
+                    ? '有效数'
+                    : fieldInfo(plan.metric, fields).filter(Boolean).join(' · ')}
               </th>
               {x.ids.map((j) => (
                 <th title={x.range(j, 16)} key={j}>
-                  {x.range(j)} {unit(plan.col)}
+                  {x.range(j, decimals)} {unit(plan.col)}
                 </th>
               ))}
             </tr>
@@ -72,14 +80,11 @@ export function DynamicMatrix({
             {y.ids.map((i) => (
               <tr key={i}>
                 <th title={y.range(i, 16)}>
-                  {y.range(i)} {unit(plan.row)}
+                  {y.range(i, decimals)} {unit(plan.row)}
                 </th>
                 {x.ids.map((j) => {
                   const items = cells.get(i + '-' + j) ?? [];
-                  const val = aggregate(
-                    items.map((u) => u[plan.metric]),
-                    plan.stat,
-                  );
+                  const val = groupValue(items, rows, plan.metric, plan.stat);
                   return (
                     <td key={j}>
                       {items.length ? (
@@ -90,7 +95,7 @@ export function DynamicMatrix({
                               'color-mix(in srgb,' +
                               (val < 0 ? '#ec9354' : '#13b3b5') +
                               ' ' +
-                              (7 + (Math.abs(val) / max) * 27) +
+                              (7 + (Math.abs(val || 0) / max) * 27) +
                               '%,var(--panel))',
                           }}
                           onClick={() => onPick(items[0].code)}

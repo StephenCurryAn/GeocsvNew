@@ -4,6 +4,7 @@ import { Modal } from './regions/Setup';
 import { binMethods, type BinMethod } from '../../../../server/src/modules/research/shared/grouping.ts';
 import {
   statLabels,
+  eventStats,
   groupAxis,
   fieldInfo,
   metrics,
@@ -159,6 +160,12 @@ export function Grouping({
                   delete next[other === 'row' ? 'rowBins' : 'colBins'];
                 }
               }
+              if (
+                role === 'metric' &&
+                eventStats.includes(plan.stat) &&
+                !fields.some((f) => f.key === key && f.origin?.prop === 'links')
+              )
+                next.stat = 'sum';
               set(next);
             }}
           >
@@ -178,11 +185,17 @@ export function Grouping({
         value={plan.stat}
         onChange={(e) => set({ ...plan, stat: e.target.value as Plan['stat'] })}
       >
-        {Object.entries(statLabels).map(([k, s]) => (
-          <option value={k} key={k}>
-            {s}
-          </option>
-        ))}
+        {Object.entries(statLabels)
+          .filter(
+            ([k]) =>
+              !eventStats.includes(k) ||
+              fields.some((f) => f.key === plan.metric && f.origin?.prop === 'links'),
+          )
+          .map(([k, s]) => (
+            <option value={k} key={k}>
+              {s}
+            </option>
+          ))}
       </select>
       <button
         disabled={groupSummary(plan, fields) === '按类别'}

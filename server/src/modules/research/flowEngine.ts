@@ -1,4 +1,4 @@
-import { groupAxis, aggregate, statLabels, validBins } from './shared/grouping';
+import { groupAxis, groupValue, eventStats, statLabels, validBins } from './shared/grouping';
 import { availableFields, type DataField } from './fieldSchema';
 import { randomUUID } from 'node:crypto';
 export type Metric = string;
@@ -189,6 +189,8 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
         p.k,
         p.colBins,
       ).idx;
+    if (eventStats.includes(p.stat) && selected.length && !Array.isArray(selected[0]['ids_' + p.metric]))
+      fail('请选择事件关联指标');
     const groups = new Map<string, Row[]>();
     for (const r of selected) {
       const yi = y(r[p.row as Metric]),
@@ -201,8 +203,7 @@ export function computeNode(n: Node, rows: Row[], parent?: Output): Output {
     const cells = [...groups]
       .map(([id, items]) => {
         items.sort((a, b) => b[p.metric as Metric] - a[p.metric as Metric] || a.code.localeCompare(b.code));
-        const v = items.map((r) => r[p.metric as Metric]).filter(Number.isFinite);
-        const value = aggregate(v, p.stat);
+        const value = groupValue(items, selected, p.metric, p.stat);
         return { id, value, codes: items.map((r) => r.code) };
       })
       .filter((c) => Number.isFinite(c.value))

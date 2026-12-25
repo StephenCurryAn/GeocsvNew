@@ -34,6 +34,10 @@ type Asset = {
   sample?: Record<string, string>[];
 };
 export type Binding = {
+  audits?: Record<string, string>;
+  scale?: 'town' | 'village' | 'matched';
+  year?: number;
+  reference?: string;
   project?: {
     root: string;
     parent: string;

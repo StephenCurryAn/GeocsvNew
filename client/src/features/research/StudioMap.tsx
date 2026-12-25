@@ -262,6 +262,10 @@ function elevationModel(p: MapProps) {
   return (u: Unit) =>
     v.solid && Number.isFinite(u[v.height]) ? (Math.max(0, u[v.height]) / max) * v.lift * lift : 0;
 }
+const outlines = new WeakMap<
+  Pack,
+  { zKey: string; lines: { ring: number[][]; z: number; code: string }[] }
+>();
 function createLayers(p: MapProps) {
   const network =
     p.pack.roads && p.view.network
@@ -338,16 +342,26 @@ function createLayers(p: MapProps) {
     getElevation: (f) => height(f as Shape),
     getFillColor: (f) => getFillColor(f as Shape),
     material: { ambient: 0.78, diffuse: 0.68, shininess: 12, specularColor: [12, 18, 24] },
-    transitions: pack.bounds ? undefined : { getElevation: 320, getFillColor: 180 },
+    transitions:
+      pack.bounds || pack.rows.length > 2000 ? undefined : { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
       getElevation: [v.period, v.height, v.lift, v.solid, pack.rows],
       getFillColor: [v.color, v.palette, v.grading, p.topic, dark, selected, pack.rows],
     },
   });
-  const lines = pack.features.flatMap((f) => {
-    const rings = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
-    return rings.map((ring) => ({ ring, z: height(f) + lift * 0.25, code: f.properties.code }));
-  });
+  const dense = pack.rows.length > 2000;
+  // Keep the full outline buffer stable during selection and assistant edits.
+  const cached = outlines.get(pack);
+  const zKey = [v.solid, v.height, v.period, v.lift].join(':');
+  const lines =
+    cached?.zKey === zKey
+      ? cached.lines
+      : pack.features.flatMap((f) => {
+          const rings =
+            f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
+          return rings.map((ring) => ({ ring, z: height(f) + lift * 0.25, code: f.properties.code }));
+        });
+  if (dense && cached?.lines !== lines) outlines.set(pack, { zKey, lines });
   const outline = (id: string, emphasis: boolean, width: number, color: Color, group?: Set<string>) =>
     new PathLayer<(typeof lines)[number]>({
       id,
@@ -365,13 +379,20 @@ function createLayers(p: MapProps) {
     });
   return [
     geo,
-    outline('edges', false, 0.9, dark ? [175, 224, 255, 186] : [255, 255, 255, 227]),
-    ...(p.group?.size
-      ? [
-          outline('peers-shadow', true, 4.2, [23, 37, 68, 225], p.group),
-          outline('peers', true, 2.3, [255, 255, 255, 255], p.group),
-        ]
-      : []),
+    outline(
+      'edges',
+      false,
+      dense ? 0.45 : 0.9,
+      dense ? [189, 222, 239, 106] : dark ? [175, 224, 255, 186] : [255, 255, 255, 227],
+    ),
+    ...(dense && p.group?.size && p.group.size > 12
+      ? [outline('peers', true, 0.8, [246, 191, 95, 185], p.group)]
+      : p.group?.size
+        ? [
+            outline('peers-shadow', true, 4.2, [23, 37, 68, 225], p.group),
+            outline('peers', true, 2.3, [255, 255, 255, 255], p.group),
+          ]
+        : []),
     outline('halo', true, 4.5, [28, 55, 98, 145]),
     ...network,
     ...dots,
@@ -562,9 +583,17 @@ export function StudioMap(props: MapProps) {
     };
     refreshLabels();
     refreshLabelsRef.current = refreshLabels;
+    let labelModel = elevationModel(p),
+      labelView = p.view,
+      labelPack = p.pack;
     const updateLabels = () => {
       const latest = state.current;
-      const elevation = elevationModel(latest);
+      if (labelView !== latest.view || labelPack !== latest.pack) {
+        labelView = latest.view;
+        labelPack = latest.pack;
+        labelModel = elevationModel(latest);
+      }
+      const elevation = labelModel;
 
       const center = map.getCenter();
       const viewport = new WebMercatorViewport({
@@ -588,7 +617,12 @@ export function StudioMap(props: MapProps) {
         const local = i < localLabels.length ? latest.pack.rows[i] : undefined;
         const anchor = marker.getLngLat();
         let altitude = local ? elevation(local) : 0;
-        if (!local && !latest.pack.bounds && !element.matches('.city,.sea')) {
+        if (
+          !local &&
+          !latest.pack.bounds &&
+          latest.pack.rows.length < 2000 &&
+          !element.matches('.city,.sea')
+        ) {
           let nearest = 0.11 ** 2;
           for (const u of latest.pack.rows) {
             const distance = ((u.anchor[0] - anchor.lng) * 0.8) ** 2 + (u.anchor[1] - anchor.lat) ** 2;
@@ -662,6 +696,7 @@ export function StudioMap(props: MapProps) {
       map.addControl(overlay);
       map.once('idle', () => {
         el.dataset.rendered = 'true';
+        el.dataset.featureCount = String(state.current.pack.features.length);
       });
       active.current = { map, overlay };
       setLive(true);

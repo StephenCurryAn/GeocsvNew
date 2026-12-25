@@ -10,12 +10,14 @@ $env:LANDSCOPE_ROOT = (Resolve-Path $LandScope).Path
 if (!$env:MORPH_PYTHON) { $env:MORPH_PYTHON = "$env:LANDSCOPE_ROOT\.analysis\Scripts\python.exe" }
 if (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$root\.env")) {
     $Config = "$root\.env"
+} elseif (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$root\..\14-spatial-evidence\.env")) {
+    $Config = (Resolve-Path -LiteralPath "$root\..\14-spatial-evidence\.env").Path
 }
 if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
 $env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
-$env:PORT = '3017'
-$env:RESEARCH_API = 'http://127.0.0.1:3017'
-$env:RESEARCH_ALLOWED_ORIGINS = 'http://127.0.0.1:5177,http://localhost:5177'
+$env:PORT = '3018'
+$env:RESEARCH_API = 'http://127.0.0.1:3018'
+$env:RESEARCH_ALLOWED_ORIGINS = 'http://127.0.0.1:5178,http://localhost:5178'
 $env:RESEARCH_LOCAL_ONLY = '1'
 # This research DB already references files uploaded from the previous checkout.
 $previousAssets = Join-Path $root '..\11-dataset-library\.research-assets'
@@ -29,8 +31,8 @@ if (!$env:RESEARCH_BGE_DIR -and (Test-Path -LiteralPath $previousModel)) {
 $node = (Get-Command node).Source
 Push-Location $root
 try {
-    if (Get-NetTCPConnection -State Listen -LocalPort 3017,5177 -ErrorAction SilentlyContinue) {
-        throw 'Port 3017 or 5177 in use. Check existing services before launching this checkout.'
+    if (Get-NetTCPConnection -State Listen -LocalPort 3018,5178 -ErrorAction SilentlyContinue) {
+        throw 'Port 3018 or 5178 in use. Check existing services before launching this checkout.'
     }
     foreach ($dir in 'client','server') {
         if (!(Test-Path "$dir\node_modules")) {
@@ -50,14 +52,14 @@ try {
     if ($LASTEXITCODE) { throw 'Start Docker Desktop and check the database' }
     New-Item -ItemType Directory -Force -Path .tmp | Out-Null
     $api = Start-Process -FilePath $node -ArgumentList '-r','ts-node/register','src/index.ts' -WorkingDirectory "$root\server" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\express.log" -RedirectStandardError "$root\.tmp\express.err" -PassThru
-    $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5177','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
+    $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5178','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
     Write-Output "API PID $($api.Id), web PID $($web.Id)"
     foreach ($attempt in 1..50) {
         if ($api.HasExited -or $web.HasExited) { throw 'Service exited. See .tmp logs.' }
         Start-Sleep -Seconds 1
         try {
-            $status = Invoke-RestMethod 'http://127.0.0.1:5177/api/research/status' -TimeoutSec 3
-            if ($status.status) { Write-Output 'http://127.0.0.1:5177/?studio'; return }
+            $status = Invoke-RestMethod 'http://127.0.0.1:5178/api/research/status' -TimeoutSec 3
+            if ($status.status) { Write-Output 'http://127.0.0.1:5178/?studio'; return }
         } catch { continue }
     }
     throw 'Service startup timed out. See .tmp logs.'

@@ -1,6 +1,8 @@
 """Run the existing Moran/LISA operator on a research snapshot supplied via stdin."""
 
 import json
+import base64
+from shapely import from_wkb
 import sys
 from pathlib import Path
 
@@ -16,7 +18,7 @@ def run(spec):
     field = spec["field"]
     # Use a fixed column name so a source field cannot replace id or geometry.
     layer = gpd.GeoDataFrame(
-        [{"id": r["id"], "value": r.get("value"), "geometry": shape(r["geometry"])} for r in rows],
+        [{"id": r["id"], "value": r.get("value"), "geometry": from_wkb(base64.b64decode(r["geometry"])) if isinstance(r["geometry"], str) else shape(r["geometry"])} for r in rows],
         geometry="geometry",
         crs="EPSG:4326",
     )

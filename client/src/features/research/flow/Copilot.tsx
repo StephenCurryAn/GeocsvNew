@@ -1,5 +1,5 @@
 import { groupSummary as groupTitle } from './model';
-import { statLabels } from '../pivot';
+import { statLabels, summaryUnit } from '../pivot';
 import { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Select } from 'antd';
@@ -51,6 +51,7 @@ export type Turn = {
   diff: number | null;
 };
 type Props = {
+  topicActive?: boolean;
   schema: DataField[];
   locate: (code: string) => void;
   evidenceKey: number;
@@ -128,14 +129,31 @@ export function Copilot(p: Props) {
   const latest = turns.find((t) => t.b.artifact === out?.id && t.focus === focus.code);
   const previous = turns.find((t) => t.b.artifact === out?.id && t.a.node !== t.b.node);
   const evidence = result?.code === focus.code && result?.branch === out?.id ? result : undefined;
+  const categorical =
+    p.topicActive ||
+    [active?.params.row, active?.params.col].some((key) =>
+      schema.some((f) => f.key === key && f.type === 'category'),
+    );
   const questions =
     ready && out
       ? schema.length
         ? [
             {
-              title: active.params.k === 5 ? '改成四分位' : '改成五分位',
-              why: '重新分组',
-              question: active.params.k === 5 ? '改成四分位' : '改成五分位',
+              title: categorical
+                ? active.params.stat === 'max'
+                  ? '查看组内最小值'
+                  : '查看组内最大值'
+                : active.params.k === 5
+                  ? '改成四分位'
+                  : '改成五分位',
+              why: categorical ? '按当前类别汇总' : '重新分组',
+              question: categorical
+                ? active.params.stat === 'max'
+                  ? '改用最小值'
+                  : '改用最大值'
+                : active.params.k === 5
+                  ? '改成四分位'
+                  : '改成五分位',
             },
             {
               title: active.params.stat === 'mean' ? '改用中位数' : '改用均值',
@@ -332,13 +350,13 @@ export function Copilot(p: Props) {
         <Select
           aria-label="跟踪单元"
           showSearch
-          optionFilterProp="label"
+          filterOption={(q, opt) => String(opt?.label).includes(q) || String(opt?.value).includes(q)}
           value={focus.code}
           style={{ width: '100%' }}
-          onChange={p.setFocus}
+          onChange={pack.rows.length > 2000 ? p.locate : p.setFocus}
           options={pack.rows.map((u) => ({
             value: u.code,
-            label: [u.county, u.name].filter(Boolean).join(' · '),
+            label: [u.county, u.town, u.name].filter(Boolean).join(' · '),
           }))}
         />
         {tab !== '历史' && (
@@ -386,7 +404,11 @@ export function Copilot(p: Props) {
                     <button className="desk-entry" key={d.id} onClick={() => show(d)}>
                       {d.title}
                       <small>
-                        {linked.includes(d) ? '已关联 · ' : ''}
+                        {linked.includes(d)
+                          ? d.source.includes('2022')
+                            ? '2022 年空间关联 · '
+                            : '已关联 · '
+                          : ''}
                         {d.pdf ? d.count + ' 页' : d.metric === metric ? '当前指标' : '↗'}
                       </small>
                     </button>
@@ -429,7 +451,7 @@ export function Copilot(p: Props) {
                   {cell
                     ? signed(cell.value, metric, schema, active.params.stat) +
                       ' ' +
-                      (active.params.stat === 'count' ? '个' : unit) +
+                      summaryUnit(active.params.stat, unit) +
                       ' · n=' +
                       cell.codes.length.toLocaleString()
                     : '未入样'}
@@ -466,7 +488,7 @@ export function Copilot(p: Props) {
                         ' ' +
                         signed(cell.value, metric, schema, active.params.stat) +
                         ' ' +
-                        (active.params.stat === 'count' ? '个' : unit)
+                        summaryUnit(active.params.stat, unit)
                       : ''}
                   </p>
                 )}

@@ -5,6 +5,7 @@ import { Measure } from './regions/Measure';
 import type { Binding } from './Library';
 import { fields as builtins, metrics, type DataField } from './pivot';
 import './project.css';
+import { Audits, EventJoin } from './EventStudy';
 
 type Source = { id: string; title: string; fields: DataField[]; created_at: string };
 type Meta = {
@@ -184,6 +185,7 @@ export function Project({
         </button>
         <button onClick={() => move('计算字段')}>计算字段</button>
       </div>
+      <Audits id={id} binding={binding} />
       <details>
         <summary>原始数据与版本</summary>
         <a href={runUrl(binding?.project?.root ?? id)}>{title} ↗</a>
@@ -253,7 +255,9 @@ export function Project({
         ) : null;
       })}
       {error && !tab && <p role="alert">{error}</p>}
-      {tab === '点位统计' && boundary ? (
+      {tab === '事件表挂接' ? (
+        <EventJoin fields={fields} id={id} sources={meta?.sources ?? []} close={() => move('')} />
+      ) : tab === '点位统计' && boundary ? (
         <Setup initialFiles={boundary} onDone={done} close={() => move('')} />
       ) : tab === '线网与栅格' && boundary ? (
         <Measure initial={{ areas: boundary[0] }} onDone={done} close={() => move('')} />
@@ -269,6 +273,7 @@ export function Project({
                     ['点位统计', '使用当前区域边界'],
                     ['线网与栅格', '密度、距离、占比与变化'],
                     ['关联 CSV', '按单元编码追加属性'],
+                    ['事件表挂接', '一对多 CSV · 去重与匹配核查'],
                     ['计算字段', '公式与已保存工具'],
                   ].map(([t, h]) => (
                     <button key={t} disabled={busy} onClick={() => void begin(t)}>

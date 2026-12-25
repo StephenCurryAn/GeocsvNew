@@ -1,3 +1,4 @@
+import { Guide } from '../guide/Guide';
 import { Measure } from '../regions/Measure';
 import { Project } from '../Project';
 import { layout } from './model';
@@ -8,7 +9,7 @@ import type { Region } from '../regions/data';
 import type { ReactNode } from 'react';
 import type { Map as GLMap } from 'maplibre-gl';
 import { StudioMap } from '../StudioMap';
-import { fieldInfo, defaultPlan, type Unit } from '../pivot';
+import { scale, fieldInfo, defaultPlan, type Unit } from '../pivot';
 import { getCell, tag } from './model';
 import { Bottom } from './Bottom';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -113,6 +114,18 @@ export default function Workflow({
   const [doc, save] = useState(empty),
     [g, draw] = useState(() => {
       const graph = preset(binding?.generic ? (defaultPlan(binding.fields ?? []) ?? plan) : plan);
+      if (binding?.reference) {
+        const links = binding.fields?.find((f) => f.origin?.prop === 'links');
+        if (links)
+          for (const [i, b] of branches(graph).entries())
+            b.params = {
+              row: 'road',
+              col: 'base',
+              metric: links.key as Plan['metric'],
+              k: 3,
+              stat: i ? 'distinctEvents' : 'sum',
+            };
+      }
       if (region && binding?.fields) {
         const f = binding.fields;
         for (const [i, b] of branches(graph).entries()) {
@@ -218,10 +231,38 @@ export default function Workflow({
           const previous = project.graph === undefined ? await request<Document>(project.parent) : project;
           if (dead) return;
           if (previous.graph && compatible(previous.graph)) seed = previous.graph;
-          const lisa = binding.fields?.find(
-            (f) => f.key === project.lisaKey && f.origin?.version === project.version,
+          const event = binding.fields?.find(
+            (f) =>
+              f.origin?.kind === 'events' &&
+              f.origin?.prop === 'links' &&
+              f.origin.version === project.version,
           );
-          if (lisa && seed.nodes.length < 64) {
+          if (event && seed.nodes.length < 64) {
+            const first = branches(seed)[0]?.params;
+            const parent = seed.nodes.find((n) => n.kind === 'source')!.id;
+            if (first)
+              seed = layout({
+                nodes: [
+                  ...seed.nodes,
+                  {
+                    kind: 'pivot',
+                    id: 'events' + project.version,
+                    x: 0,
+                    y: 0,
+                    parent,
+                    params: { ...first, metric: event.key as Plan['metric'], stat: 'distinctEvents' },
+                  },
+                ],
+              });
+          }
+          for (const lisa of binding.fields ?? []) {
+            if (
+              lisa.origin?.prop !== 'cluster' ||
+              !lisa.origin.options ||
+              seed.nodes.length >= 64 ||
+              branches(seed).some((b) => b.params.row === lisa.key || b.params.col === lisa.key)
+            )
+              continue;
             const parent = seed.nodes.find((n) => n.kind === 'source')!.id;
             const field = lisa.origin!.options!.field;
             const metric = binding.fields?.some((f) => f.key === field)
@@ -236,7 +277,7 @@ export default function Workflow({
                   ...seed.nodes,
                   {
                     kind: 'pivot',
-                    id: 'lisa' + project.version,
+                    id: 'lisa' + lisa.origin.version,
                     parent,
                     x: 0,
                     y: 0,
@@ -302,7 +343,9 @@ export default function Workflow({
               setPair([recent.a.node, recent.b.node]);
           } else
             select(
-              branches(graph).find((x) => x.params.row === binding?.project?.lisaKey)?.id ?? first(graph),
+              branches(graph).find((x) => x.id === 'events' + binding?.project?.version)?.id ??
+                branches(graph).find((x) => x.params.row === binding?.project?.lisaKey)?.id ??
+                first(graph),
             );
           refit((f) => f + 1);
         }
@@ -534,7 +577,12 @@ export default function Workflow({
       window.setTimeout(
         () =>
           maps.forEach((m) =>
-            m.easeTo({ center: target.anchor, zoom: 9.15, pitch: view.solid ? 24 : 0, duration: 750 }),
+            m.easeTo({
+              center: target.anchor,
+              zoom: pack.rows.length > 2000 ? 12.6 : 9.15,
+              pitch: view.solid ? 24 : 0,
+              duration: 750,
+            }),
           ),
         390,
       );
@@ -614,6 +662,7 @@ export default function Workflow({
   if (suspended) return null;
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
+      {panel === 'guide' && <Guide question="" initialRunId={runId} close={() => setPanel('')} />}
       {panel === 'moran' && (
         <MoranStudy
           preview={(t) => {
@@ -628,7 +677,7 @@ export default function Workflow({
       {spatial && panel === 'measure' && (
         <Measure prior={binding} from={binding?.project?.root ?? runId} close={() => setPanel('')} />
       )}
-      {panel && panel !== 'moran' && region && (
+      {panel && panel !== 'guide' && panel !== 'moran' && region && (
         <RegionalResult
           runId={binding?.project?.root ?? runId}
           region={region}
@@ -693,6 +742,7 @@ export default function Workflow({
             ))}
           </nav>
           <div className="desk-gap" />
+          {tab === 'map' && <button onClick={() => setPanel('guide')}>研究向导</button>}
           {tab === 'map' && (
             <button aria-pressed={data} onClick={() => openData(!data)}>
               研究数据
@@ -820,6 +870,24 @@ export default function Workflow({
                     </button>
                   ))}
                 </div>
+                {!topic && binding?.reference && (
+                  <div className="rs-seg">
+                    {[schema[0], ...schema.filter((f) => f.key === 'base' || f.key === 'road')].map((f) => (
+                      <button
+                        key={f.key}
+                        className={view.color === f.key ? 'on' : ''}
+                        onClick={() =>
+                          drawView({
+                            color: f.key as View['color'],
+                            grading: { method: 'quantile', k: 5, zero: true },
+                          })
+                        }
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {!topic && region && (region.config.population || density) && (
                   <div className="rs-seg">
                     {[
@@ -839,6 +907,25 @@ export default function Workflow({
                 )}
                 {brushed.length > 0 && <button onClick={() => brush([])}>框选 {brushed.length} ×</button>}
               </div>
+              {!topic && binding?.reference && (
+                <div className="ev-key">
+                  {fieldInfo(view.color, schema).join(' · ')}
+                  <span>
+                    {scale(pack.rows, view).colors.map((hex, i) => (
+                      <i style={{ background: hex }} key={i} />
+                    ))}
+                  </span>
+                  <small>
+                    {scale(pack.rows, view)
+                      .cuts.map((x) => x.toFixed(2))
+                      .join('  ·  ')}
+                  </small>
+                  {view.solid && <small>高度 · {fieldInfo(view.height, schema)[0]}</small>}
+                  {group.size > 12 && pack.rows.length > 2000 && !brushed.length && (
+                    <small>金色轮廓 · 当前分组</small>
+                  )}
+                </div>
+              )}
               {topic && (
                 <div className="pr-legend">
                   <div>
@@ -1001,7 +1088,7 @@ export default function Workflow({
               if (ids.length) track(ids[0]);
             }}
             onBranch={branchSelection}
-            regional={!!region && !topic}
+            regional={!!region && !topic && !binding?.audits}
             inspector={tab === 'flow' && n.kind === 'pivot'}
             rows={rows}
             dark={dark}
@@ -1048,6 +1135,7 @@ export default function Workflow({
       </main>
       {right && (
         <Copilot
+          topicActive={!!topic}
           mapMetric={(key) => {
             drawView({ color: key as View['color'] });
             go('map');

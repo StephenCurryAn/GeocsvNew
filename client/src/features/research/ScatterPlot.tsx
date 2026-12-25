@@ -44,7 +44,7 @@ export function Scatter({
   }, [hasFields]);
   const left = 53,
     right = Math.max(left + 1, size.width - 15),
-    top = 12,
+    top = 24,
     bottom = Math.max(top + 1, size.height - 28);
   const [xmin, xmax] = extent(
     pairs.map((p) => p.x),
@@ -179,6 +179,10 @@ export function Scatter({
             setBrush(null);
           }}
         >
+          <text x={left} y={12} fontSize="11" fill="currentColor">
+            Y · {yf.label}
+            {yf.unit ? ' · ' + yf.unit : ''}
+          </text>
           {[0, 0.5, 1].map((t) => (
             <g key={t} className="rs-scatter-grid">
               <line x1={left} x2={right} y1={bottom - t * (bottom - top)} y2={bottom - t * (bottom - top)} />
@@ -224,8 +228,7 @@ export function Scatter({
           )}
         </svg>
         <div className="rs-scatter-axis">
-          {yf.label}
-          {yf.unit ? ' · ' + yf.unit : ''} / {xf.label}
+          X · {xf.label}
           {xf.unit ? ' · ' + xf.unit : ''}
         </div>
       </div>

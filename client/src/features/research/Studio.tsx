@@ -51,6 +51,7 @@ import { Field, Matrix, PlanBar, Workflow } from './Panels';
 import { Library, type Binding } from './Library';
 import './studio.css';
 import './session11.css';
+import { EventJoin } from './EventStudy';
 const FlowEditor = lazy(() => import('./flow/Workflow'));
 const requested = new URLSearchParams(location.search).get('run');
 const atlas = new URLSearchParams(location.search).get('atlas');
@@ -157,7 +158,7 @@ function AnalysisStudio() {
             regionId: next.binding?.mode === 'region' ? (next.binding.project?.root ?? requested) : undefined,
             version: requested,
             roads: next.binding?.roads !== 'osm' ? next.binding?.roads : undefined,
-            bounds: next.binding?.boundary === 'town' ? undefined : bounds,
+            bounds: next.binding?.boundary === 'town' || next.binding?.reference ? undefined : bounds,
           });
         }
         status(next);
@@ -227,11 +228,15 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             ...defaultView,
             points: run.binding.mode === 'region' && (run.binding.summary?.total ?? 0) < 3000,
             solid: !run.binding.project?.lisaKey,
+            ...(run.binding.reference ? { grading: { k: 5, method: 'quantile' as const, zero: true } } : {}),
             color: (run.binding.mode === 'region'
               ? (numeric.find((f) => f.label === '每百平方公里点位数') ?? numeric[0])
               : numeric[0]
             ).key as View['color'],
             height: (
+              (run.binding.reference && !run.binding.project?.lisaKey
+                ? numeric.find((f) => f.key === 'base')
+                : undefined) ??
               numeric.find(
                 (f) =>
                   f.key ===
@@ -252,6 +257,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     (clusterKey
       ? seed.rows.find((u) => String(u[clusterKey as keyof typeof u]) === 'HH')?.code
       : undefined) ??
+    (run.binding?.reference ? seed.rows.find((u) => u.code === '370783001250')?.code : undefined) ??
     seed.rows.find((u) => u.code === '370724113')?.code ??
     seed.rows[0].code;
   const binding = run.binding;
@@ -1200,15 +1206,19 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
           )}
         </div>
         {drawer === '数据集库' && <Library initial={region ? undefined : binding} close={() => open('')} />}
+        {flowId && drawer === '事件挂接' && (
+          <EventJoin fields={binding?.fields ?? []} id={flowId} close={() => open('')} />
+        )}
         <Drawer
           title={drawer}
           size={435}
-          open={!!drawer && drawer !== '数据集库'}
+          open={!!drawer && drawer !== '数据集库' && drawer !== '事件挂接'}
           onClose={() => open('')}
           rootClassName="rs-drawer"
         >
           {drawer === '导入数据' && (
             <>
+              {flowId && <button onClick={() => open('事件挂接')}>当前研究 · 一对多事件 CSV 挂接</button>}
               <a href="?studio&new">按区域统计点位</a>
               <button onClick={() => open('数据集库')}>源数据计算或 CSV 挂接</button>
             </>

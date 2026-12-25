@@ -1,5 +1,5 @@
 import {
-  aggregate,
+  groupValue,
   groupAxis,
   type Bins,
   type Statistic,
@@ -10,6 +10,8 @@ export {
   groupAxis,
   aggregate,
   statLabels,
+  groupValue,
+  eventStats,
   binMethods,
   type BinMethod,
   type Bins,
@@ -58,6 +60,19 @@ export type DataField = {
   type: 'number' | 'category';
   unit?: string;
 };
+export function summaryUnit(stat: string, unit: string) {
+  return (
+    (
+      {
+        count: '个',
+        weightedDensity: '次/100 km²',
+        areaShare: '%',
+        linkShare: '%',
+        distinctEvents: '件',
+      } as Record<string, string>
+    )[stat] ?? unit
+  );
+}
 export function fieldInfo(key: string, schema: DataField[] = []): [string, string] {
   if (key === '__all') return ['全部', ''];
   const f = schema.find((f) => f.key === key);
@@ -83,6 +98,7 @@ export type Unit = Record<Metric, number> & {
   code: string;
   name: string;
   county: string;
+  town?: string;
   area: number;
   anchor: [number, number];
   series?: number[];
@@ -155,8 +171,7 @@ export function pivot(rows: Unit[], p: Plan) {
   }
   for (const c of cells.values()) {
     c.list.sort((a, b) => b[p.metric] - a[p.metric] || a.code.localeCompare(b.code));
-    const v = c.list.map((u) => u[p.metric]).filter(Number.isFinite);
-    c.value = aggregate(v, p.stat);
+    c.value = groupValue(c.list, rows, p.metric, p.stat);
   }
   const ranking = [...cells.values()]
     .filter((c) => Number.isFinite(c.value))
@@ -172,11 +187,13 @@ export function scale(rows: Unit[], v: View) {
   const colors = schemes[v.palette],
     change = v.color === 'shareChange';
   if (v.grading || (!change && v.period === undefined && String(v.color).startsWith('extra_'))) {
+    const separateZero =
+      !!v.grading?.zero && rows.some((u) => u[v.color] === 0) && !rows.some((u) => u[v.color] < 0);
     const cuts = groupAxis(
       rows.map((u) => u[v.color]),
       v.color,
       v.grading?.k ?? 5,
-      { ...v.grading, zero: false, method: v.grading?.method ?? 'quantile' },
+      { ...v.grading, zero: separateZero, method: v.grading?.method ?? 'quantile' },
     ).cuts;
     const ramp = Array.from({ length: cuts.length + 1 }, (_, i) => {
       const t = (i * 4) / Math.max(1, cuts.length),
@@ -196,6 +213,10 @@ export function scale(rows: Unit[], v: View) {
           .join('')
       );
     });
+    if (separateZero) {
+      cuts.unshift(0);
+      ramp.unshift('#617e94');
+    }
     return {
       cuts,
       colors: ramp,

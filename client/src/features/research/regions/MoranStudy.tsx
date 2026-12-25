@@ -312,7 +312,9 @@ export function MoranStudy({
           <button className="rg-action" type="submit" disabled={busy || !options.field}>
             {busy ? '计算中…' : '计算空间自相关'}
           </button>
-          <small>版本全表 {count} 个单元，忽略临时选区和分支筛选。缺失值不参与计算，权重按行标准化。</small>
+          <small style={{ display: 'block', marginTop: 10 }}>
+            版本全表 {count} 个单元，忽略临时选区和分支筛选。缺失值不参与计算，权重按行标准化。
+          </small>
         </form>
         {error && <p role="alert">{error}</p>}
         {result && study && active && (

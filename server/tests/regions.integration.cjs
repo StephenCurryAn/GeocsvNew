@@ -77,6 +77,30 @@ test(
     assert.equal(first.status, 201, await first.clone().text());
     const created = await first.json();
     assert.ok(created.runId);
+    const attach = async (preview) => {
+      const form = new FormData();
+      form.set('csv', new Blob(['id,code\nA,a\nA,b\nA,b\nB,c\nC,b']), 'events.csv');
+      form.set('config', JSON.stringify({ kind: 'events', mapping: { event: 'id', code: 'code' }, preview }));
+      const res = await fetch(base + '/projects/' + created.runId, { method: 'POST', body: form });
+      assert.equal(res.ok, true, await res.clone().text());
+      return res.json();
+    };
+    const audit = await attach(true);
+    assert.deepEqual([audit.total, audit.matched, audit.events, audit.linked], [5, 4, 3, 2]);
+    const attached = await attach(false);
+    const field = attached.fields.find((x) => x.origin?.prop === 'links');
+    const stored = await (await fetch(base + '/projects/' + attached.runId + '/audit/' + field.key)).json();
+    assert.deepEqual(stored, audit);
+    const snapshot = await pool.query(
+      'select metrics from geocsv_research_units where run_id=$1 order by unit_code',
+      [attached.runId],
+    );
+    assert.deepEqual(
+      snapshot.rows.map((x) => x.metrics[field.key]),
+      [1, 2],
+    );
+    assert.equal(new Set(snapshot.rows.flatMap((x) => x.metrics['ids_' + field.key])).size, 2);
+
     const run = await (await fetch(base + '?')).json();
     assert.ok(run.some((x) => x.id === created.runId));
     const read = await (await fetch(base + '/' + created.runId + '/records?limit=50')).json();

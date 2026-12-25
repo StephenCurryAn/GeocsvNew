@@ -3,6 +3,7 @@ import type { Map as GLMap } from 'maplibre-gl';
 import { ScanLine } from 'lucide-react';
 import {
   fieldInfo,
+  summaryUnit,
   formatNumber,
   type DataField,
   scale,
@@ -60,6 +61,7 @@ export function BranchCompare({
         ),
     )
     .reverse();
+  if (new URLSearchParams(location.search).has('definitions')) topics.reverse();
   const defaults = pairIds ?? (topics.length >= 2 ? topics : ps).map((p) => p.id);
   const [chosenA, setA] = useState<string>(),
     [chosenB, setB] = useState<string>();
@@ -83,9 +85,9 @@ export function BranchCompare({
   const delta = compare(l, r);
   const similar =
     left.params.metric === right.params.metric &&
-    (left.params.stat === 'count') === (right.params.stat === 'count');
+    summaryUnit(left.params.stat, '') === summaryUnit(right.params.stat, '');
   const ready = both.every((p) => outputs[p.id]);
-  const unit = left.params.stat === 'count' ? '个' : fieldInfo(left.params.metric, schema)[1];
+  const unit = summaryUnit(left.params.stat, fieldInfo(left.params.metric, schema)[1]);
   const pick = (u: Unit) => setFocus(u.code);
   const diff = r && l ? r.value - l.value : 0;
   const lookup = new Map(pack.rows.map((u) => [u.code, u]));
@@ -210,8 +212,11 @@ export function BranchCompare({
                 <>
                   <div className="wf-number">
                     <b>{c ? signed(c.value, metric, schema, p.params.stat) : '未入样'}</b>{' '}
-                    {c && (p.params.stat === 'count' ? '个' : fieldInfo(metric, schema)[1])}{' '}
-                    <small>{c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}</small>
+                    {c && summaryUnit(p.params.stat, fieldInfo(metric, schema)[1])}{' '}
+                    <small>
+                      {c && topic && topic.clusters[focus.code] + ' · '}
+                      {c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}
+                    </small>
                     {flagged && <em>小样本</em>}
                   </div>
                   <div className="wf-map">

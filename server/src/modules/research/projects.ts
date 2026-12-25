@@ -1,3 +1,4 @@
+import { audit, auditTable, matchEvents, saveAudit, summarize, type Area } from './events';
 import { Router } from 'express';
 import multer from 'multer';
 import type { Pool, PoolClient } from 'pg';
@@ -8,7 +9,7 @@ import { evaluateFormula } from './formula';
 import { classify, type Local } from './lisa';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 40 * 1024 * 1024 } });
-const table = `CREATE TABLE IF NOT EXISTS geocsv_project_formulas(
+const table = `${auditTable}; CREATE TABLE IF NOT EXISTS geocsv_project_formulas(
  id uuid primary key,name text not null,expression text not null,inputs jsonb not null,unit text not null,created_at timestamptz default now());
  CREATE TABLE IF NOT EXISTS geocsv_project_csv(digest text primary key,content bytea not null)`;
 type Unit = { unit_code: string; metrics: Record<string, unknown> };
@@ -99,6 +100,17 @@ export function projects(pool: Pool) {
       db.release();
     }
   });
+  r.get('/:id/audit/:key', async (req, res) => {
+    const q = await pool.query(
+      "select a.report from geocsv_research_runs r join geocsv_event_audits a on a.id::text=r.binding->'audits'->>$2::text where r.id=$1",
+      [req.params.id, req.params.key],
+    );
+    if (!q.rowCount) {
+      res.status(404).json({ error: '没有关联报告' });
+      return;
+    }
+    res.json(q.rows[0].report);
+  });
   r.get('/:id/boundary', async (req, res) => {
     const { rows } = await pool.query(
       "select unit_code code,metrics->>'name' as name,ST_AsGeoJSON(geom,17)::json as geometry from geocsv_research_units where run_id=$1 order by unit_code",
@@ -164,7 +176,7 @@ export function projects(pool: Pool) {
         for (const k of unique(body.keys)) {
           const field = fieldList(other).find((f) => f.key === k);
           if (!field) throw Error('指标不在来源研究中');
-          add(
+          const added = add(
             field,
             rows.map((u) => values.get(u.unit_code)![k]),
             {
@@ -174,6 +186,15 @@ export function projects(pool: Pool) {
               denominator: (field as DataField & { origin?: { denominator?: string } }).origin?.denominator,
             },
           );
+          if (other.audits?.[k]) {
+            Object.assign((fields[fields.length - 1] as DataField & { origin: object }).origin, {
+              prop: 'links',
+            });
+            b.audits = { ...b.audits, [added]: other.audits[k] };
+            rows.forEach((r, i) => {
+              additions[i]['ids_' + added] = values.get(r.unit_code)!['ids_' + k];
+            });
+          }
         }
         action = '合并 · ' + other.title;
       } else if (kind === 'categories') {
@@ -194,6 +215,79 @@ export function projects(pool: Pool) {
           );
         }
         action = '分类计数 · ' + categories.length + ' 项';
+      } else if (kind === 'events' && req.file) {
+        const parsed = csv(req.file.buffer.toString('utf8'));
+        const units = rows.map((r) => ({ ...r.metrics, code: r.unit_code }) as Area);
+        if (units.some((u) => !Number.isFinite(u.area) || u.area <= 0)) {
+          const areas = await db.query(
+            'select unit_code, ST_Area(geom::geography)/1e6 as area from geocsv_research_units where run_id=$1 order by unit_code',
+            [id],
+          );
+          units.forEach((u, i) => {
+            if (!Number.isFinite(u.area) || u.area <= 0) {
+              u.area = areas.rows[i].area;
+              additions[i].area = u.area;
+            }
+          });
+        }
+        const hits = matchEvents(units, parsed.rows, body.mapping);
+        let parents: Map<string, number> | undefined;
+        if (body.mapping.parent) {
+          const par = await snapshot(db, text(body.parentRun));
+          if (!fieldList(par).some((f) => f.key === body.parentMetric && f.type === 'number'))
+            throw Error('请选择上级区域的数值指标');
+          parents = new Map(
+            (
+              await db.query(
+                'select unit_code,metrics->$2::text as value from geocsv_research_units where run_id=$1',
+                [body.parentRun, body.parentMetric],
+              )
+            ).rows
+              .filter((r) => Number.isFinite(r.value))
+              .map((r) => [r.unit_code, r.value]),
+          );
+        }
+        const report = audit(hits, parents);
+        if (body.preview === true) {
+          await db.query('ROLLBACK');
+          res.json(report);
+          return;
+        }
+        if (!report.matched) throw Error('没有命中单元，请先预览匹配报告');
+        const summary = summarize(units, hits);
+        const digest = createHash('sha256').update(req.file.buffer).digest('hex');
+        await db.query('insert into geocsv_project_csv values($1,$2) on conflict do nothing', [
+          digest,
+          req.file.buffer,
+        ]);
+        const origin = {
+          digest,
+          title: text(body.name).slice(0, 160),
+          mapping: body.mapping,
+          parentRun: body.parentRun,
+          parentMetric: body.parentMetric,
+        };
+        const k = add(
+          { key: '', label: '单元事件关联', type: 'number', unit: '次' },
+          summary.map((r) => r.links),
+          { ...origin, prop: 'links' },
+        );
+        add(
+          { key: '', label: '命中记录', type: 'number', unit: '条' },
+          summary.map((r) => r.records),
+          origin,
+        );
+        add(
+          { key: '', label: '事件关联密度', type: 'number', unit: '次/100 km²' },
+          summary.map((r) => r.density),
+          { ...origin, denominator: 'area', inputs: [k] },
+        );
+        const dict = new Map([...new Set(hits.map((r) => r.id))].map((id, i) => [id, i]));
+        summary.forEach((r, i) => {
+          additions[i]['ids_' + k] = r.keys.map((id) => dict.get(id));
+        });
+        b.audits = { ...b.audits, [k]: await saveAudit(db, report) };
+        action = '事件挂接 · ' + report.matched + '/' + report.total + ' 行';
       } else if (kind === 'csv' && req.file) {
         const parsed = csv(req.file.buffer.toString('utf8')),
           code = text(body.code);

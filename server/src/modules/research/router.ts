@@ -71,9 +71,13 @@ export function createResearchRouter(pool: Pool) {
     if (run.status === 'succeeded') {
       const rows = await pool.query(
         'SELECT metrics' +
-          (run.binding ? ', ST_AsGeoJSON(geom,7)::json AS geometry' : '') +
+          (run.binding?.reference
+            ? ', (select display from geocsv_reference_pack p where p.digest=$2 and p.code=unit_code) AS geometry'
+            : run.binding
+              ? ', ST_AsGeoJSON(geom,7)::json AS geometry'
+              : '') +
           ' FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
-        [run.id],
+        run.binding?.reference ? [run.id, run.binding.reference] : [run.id],
       );
       result.rows = rows.rows.map((r) => r.metrics);
       if (run.binding)

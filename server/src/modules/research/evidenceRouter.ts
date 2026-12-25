@@ -124,11 +124,14 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
     );
     if (!result.rowCount) throw Error('请选择已经完成的研究运行');
     const b = result.rows[0].binding;
-    if (b && b.boundary !== 'town') return;
+    const village = !!b?.reference && b.boundary === 'village';
+    if (b && b.boundary !== 'town' && !village) return;
     if (
       !(
         await pool.query(
-          "SELECT 1 FROM geocsv_research_units WHERE run_id=$1 AND unit_code='370783001' AND metrics->>'name'='圣城街道'",
+          village
+            ? "SELECT 1 FROM geocsv_research_units WHERE run_id=$1 AND unit_code='370783001250' AND metrics->>'name' LIKE '东七村%'"
+            : "SELECT 1 FROM geocsv_research_units WHERE run_id=$1 AND unit_code='370783001' AND metrics->>'name'='圣城街道'",
           [id],
         )
       ).rowCount
@@ -177,7 +180,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
             ? '寿征补公告〔2022〕23 号 · 东七村'
             : '鲁政土字G〔2022〕73 号 · 多村整批',
           JSON.stringify(pages),
-          ['370783001'],
+          [village ? '370783001250' : '370783001'],
           data,
         ],
       );

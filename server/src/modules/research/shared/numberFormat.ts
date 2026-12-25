@@ -10,6 +10,7 @@ export function formatNumber(
     );
   const count =
     options.stat === 'count' ||
+    options.stat === 'distinctEvents' ||
     ((options.stat === undefined || options.stat === 'sum' || options.stat === 'raw') && countUnit);
   const decimals = count && Number.isInteger(value) ? 0 : 2;
   const output = new Intl.NumberFormat('en-US', {

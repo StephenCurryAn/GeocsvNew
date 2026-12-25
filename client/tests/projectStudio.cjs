@@ -78,7 +78,13 @@ async function main() {
     assert.ok((await p.locator('.rs-scatter-selected').count()) > 1);
     await snap('mapSelection');
     const plot = p.locator('.rs-scatter-chart svg');
-    await drag(plot, 0.35, 0.01, 0.81, 0.52);
+    assert.match(await plot.locator(':scope > text').textContent(), /Y · 巷道坑洞投诉/);
+    assert.match(await p.locator('.rs-scatter-axis').textContent(), /X · 街道坑洞投诉/);
+    // Keep the original data-space brush bounds after reserving space for the Y label.
+    const { height } = await plot.boundingBox();
+    const oldRange = height - 28 - 12;
+    const fraction = (0.52 * height - 12) / oldRange;
+    await drag(plot, 0.35, 0.01, 0.81, (24 + fraction * (height - 28 - 24)) / height);
     await p.getByText('框选 4 ×', { exact: true }).waitFor();
     await snap('scatter17');
     await click('99% 视窗');

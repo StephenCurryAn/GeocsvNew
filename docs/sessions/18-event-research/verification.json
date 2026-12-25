@@ -1,0 +1,111 @@
+{
+  "runId": "ccc45881-2b4d-4e1c-8cd8-8456eb76abbd",
+  "report": {
+    "total": 748,
+    "matched": 353,
+    "exact": 55,
+    "events": 223,
+    "linked": 125,
+    "partial": 55,
+    "ambiguous": 0,
+    "bias": {
+      "cut": 3.14824,
+      "highLinked": 49,
+      "highMissed": 67,
+      "unlocated": 0
+    },
+    "compare": [
+      {
+        "scale": "town",
+        "label": "街镇全量",
+        "n": 122,
+        "active": 78,
+        "links": 316,
+        "pearson": 0.395559561230914,
+        "spearman": 0.4015491167410973
+      },
+      {
+        "scale": "matched",
+        "label": "街镇同源",
+        "n": 122,
+        "active": 61,
+        "links": 165,
+        "pearson": 0.1832483090413765,
+        "spearman": 0.0738554209468245
+      },
+      {
+        "scale": "village",
+        "label": "村居同源",
+        "n": 9343,
+        "active": 257,
+        "links": 353,
+        "pearson": 0.1000954231928886,
+        "spearman": 0.1306969068828218
+      }
+    ],
+    "group": {
+      "n": 1808,
+      "area": 2263.9707020000023,
+      "allArea": 16024.369565999988,
+      "links": 205,
+      "distinct": 90,
+      "density": 9.054887495624481,
+      "areaShare": 14.12829810667638,
+      "linkShare": 58.07365439093484,
+      "road": [
+        1.2116,
+        2.99645
+      ],
+      "base": [
+        17.27396,
+        37.42964
+      ]
+    }
+  },
+  "lisa": [
+    {
+      "id": "43855bab-5334-44c2-aba7-5e24a96463d7",
+      "options": {
+        "field": "extra_0000000000000019",
+        "contiguity": "queen",
+        "permutations": 199,
+        "seed": 42
+      },
+      "n": 9343,
+      "I": 0.21429687849395987,
+      "p": 0.005,
+      "alpha": 0.05,
+      "raw": {
+        "NS": 9037,
+        "LH": 187,
+        "HH": 119
+      },
+      "BH": {
+        "NS": 9343
+      },
+      "minBH": 0.5696951219512195
+    },
+    {
+      "id": "ec81bd38-fbf9-4ebc-b349-1ebb6341cd04",
+      "options": {
+        "field": "extra_0000000000000019",
+        "contiguity": "queen",
+        "permutations": 9999,
+        "seed": 42
+      },
+      "n": 9343,
+      "I": 0.21429687849395987,
+      "p": 0.0001,
+      "alpha": 0.05,
+      "raw": {
+        "NS": 9025,
+        "LH": 201,
+        "HH": 117
+      },
+      "BH": {
+        "NS": 9343
+      },
+      "minBH": 0.233575
+    }
+  ]
+}

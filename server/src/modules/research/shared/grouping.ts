@@ -16,6 +16,10 @@ export const statLabels = {
   count: '有效数',
   min: '最小值',
   max: '最大值',
+  distinctEvents: '组内去重事件',
+  weightedDensity: '关联 / 100 km²',
+  areaShare: '参考面积份额 %',
+  linkShare: '关联份额 %',
 };
 export type Statistic = keyof typeof statLabels;
 export function validBins(value: unknown): value is Bins {
@@ -51,6 +55,18 @@ export function aggregate(values: number[], stat: Statistic) {
     default:
       return values.reduce((a, b) => a + b, 0) / values.length;
   }
+}
+export const eventStats = ['distinctEvents', 'weightedDensity', 'areaShare', 'linkShare'];
+type EventRow = Record<string, unknown>;
+export function groupValue(items: EventRow[], all: EventRow[], key: string, stat: Statistic) {
+  if (!eventStats.includes(stat))
+    return aggregate(items.map((r) => r[key] as number).filter(Number.isFinite), stat);
+  if (!items.length || !Array.isArray(items[0]['ids_' + key])) return NaN;
+  if (stat === 'distinctEvents') return new Set(items.flatMap((u) => u['ids_' + key] as number[])).size;
+  const sum = (rows: EventRow[], field: string) => rows.reduce((n, u) => n + Number(u[field]), 0);
+  const denominator =
+    stat === 'weightedDensity' ? sum(items, 'area') : sum(all, stat === 'areaShare' ? 'area' : key);
+  return denominator > 0 ? (sum(items, stat === 'areaShare' ? 'area' : key) * 100) / denominator : NaN;
 }
 export function groupAxis(values: unknown[], key: string, k: number, b: Bins = {}) {
   const categories = [...new Set(values.filter((v): v is string => typeof v === 'string' && !!v))].sort();

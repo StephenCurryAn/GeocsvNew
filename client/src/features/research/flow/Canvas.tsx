@@ -348,7 +348,12 @@ function Lineage({ fields, title }: { fields: DataField[]; title: string }) {
     if (ref) {
       if (!sources.has(ref)) {
         const source = 'src' + ref;
-        node(source, 0, o.kind === 'join' ? '关联研究' : 'CSV 属性表', o.title ?? '外部表格');
+        node(
+          source,
+          0,
+          o.kind === 'join' ? '关联研究' : o.kind === 'events' ? '业务事件表' : 'CSV 属性表',
+          o.title ?? '外部表格',
+        );
         sources.set(ref, source);
       }
       upstream.add(sources.get(ref)!);

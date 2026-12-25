@@ -117,7 +117,7 @@ export function createMoranStudy(pool: Pool, init: () => Promise<unknown>) {
     const rows = (
       await pool.query(
         'SELECT unit_code AS id,metrics' +
-          (geometry ? ',ST_AsGeoJSON(geom,15)::json AS geometry' : '') +
+          (geometry ? " ,encode(ST_AsBinary(geom),'base64') AS geometry" : '') +
           ' FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code LIMIT 20001',
         [id],
       )

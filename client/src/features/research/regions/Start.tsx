@@ -3,6 +3,7 @@ import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { Library, type Binding } from '../Library';
 import { Measure } from './Measure';
+import { Guide } from '../guide/Guide';
 
 import { Modal } from './Setup';
 import { roles, api, runUrl, type Tool } from './data';
@@ -88,29 +89,13 @@ function Diagram({ i }: { i: number }) {
 export function Start() {
   const [question, type] = useState('');
   const [drag, hover] = useState(false);
-  const [matches, results] = useState<number[]>([]);
+  const [guide, showGuide] = useState(false);
   function launch(i: number) {
-    results([]);
     fail('');
     [() => start('blank'), () => start('measure'), () => open('join'), () => study('select')][i]();
   }
   function route() {
-    const q = question.trim().toLowerCase();
-    if (/芝加哥|chicago/.test(q)) {
-      void chicago();
-      return;
-    }
-    if (/潍坊|weifang/.test(q)) {
-      location.assign('?studio&example');
-      return;
-    }
-    const found = shortcuts.flatMap(([title, , keywords], i) =>
-      [title, ...keywords.split(' ')].some((k) => q.includes(k.toLowerCase()) || k.toLowerCase().includes(q))
-        ? [i]
-        : [],
-    );
-    if (found.length === 1) launch(found[0]);
-    else results(found.length ? found : [0, 1, 2, 3]);
+    showGuide(true);
   }
 
   const { dark, changeMode } = useWorkbenchAppearance();
@@ -140,7 +125,9 @@ export function Start() {
       !/(模拟|NeoGIS 示例|测试|验收|复验|Session\s*\d+|样例)/i.test(r.title) &&
       runs.findIndex((a) => a.title === r.title) === i,
   );
-  const last = recent[0];
+  const formal = recent.filter((r) => r.n > 4);
+  const small = recent.filter((r) => r.n <= 4);
+  const last = formal[0] || recent[0];
   async function chicago(inspect = false) {
     try {
       wait(true);
@@ -262,7 +249,10 @@ export function Start() {
           </button>
         </nav>
         <div className="rs-head-end">
-          <a href="?legacy">经典工作台 ↗</a>
+          <details className="guide-home-more">
+            <summary>更多</summary>
+            <a href="?legacy">经典工作台 ↗</a>
+          </details>
           <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
             {dark ? <Sun /> : <Moon />}
           </button>
@@ -290,30 +280,16 @@ export function Start() {
           <div className="search-task">
             <Search size={18} />
             <input
-              aria-label="检索研究任务"
+              aria-label="研究问题"
               value={question}
               onChange={(e) => {
                 type(e.target.value);
-                results([]);
               }}
-              placeholder="输入研究问题或关键词，查找任务与案例"
+              placeholder="输入研究问题，规划数据与分析步骤"
             />
             <button type="submit">
-              查找任务 <ArrowRight size={15} />
+              规划研究 <ArrowRight size={15} />
             </button>
-            {matches.length > 0 && (
-              <div className="task-list">
-                {matches.map((i) => (
-                  <button key={i} type="button" onClick={() => launch(i)}>
-                    {shortcuts[i][0]}
-                    <small>{shortcuts[i][1]}</small>
-                  </button>
-                ))}
-                <button type="button" onClick={() => results([])}>
-                  收起
-                </button>
-              </div>
-            )}
           </div>
           <button
             type="button"
@@ -391,7 +367,7 @@ export function Start() {
               <h2>
                 最近研究<button onClick={() => show(true)}>近 30 次 ↗</button>
               </h2>
-              {recent.slice(0, 4).map((r) => (
+              {formal.slice(0, 4).map((r) => (
                 <a key={r.id} href={runUrl(r.id)} title={tasks[r.mode]}>
                   <b>
                     <i data-type={r.mode} />
@@ -403,6 +379,16 @@ export function Start() {
                   </small>
                 </a>
               ))}
+              {small.length > 0 && (
+                <details className="guide-small">
+                  <summary>小规模研究 · {small.length}</summary>
+                  {small.map((r) => (
+                    <a key={r.id} href={runUrl(r.id)}>
+                      {r.title} · {r.n} 单元
+                    </a>
+                  ))}
+                </details>
+              )}
               {!recent.length && <p>打开案例或计算后，研究会出现在这里。</p>}
             </section>
             <section>
@@ -427,6 +413,7 @@ export function Start() {
           </aside>
         </div>
       </main>
+      {guide && <Guide question={question} close={() => showGuide(false)} />}
       {library && (
         <Library
           initialFiles={files}

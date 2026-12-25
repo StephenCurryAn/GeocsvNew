@@ -1,0 +1,107 @@
+.ev-body {
+  font-size: 13px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.ev-body fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  border: none;
+  padding: 0;
+}
+.ev-body fieldset select {
+  display: block;
+  width: 100%;
+}
+.ev-body h3 {
+  font-size: 14px;
+  margin: 18px 0 9px;
+}
+.ev-body p {
+  margin: 9px 0;
+}
+.ev-body small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ev-body table {
+  width: 100%;
+  font-size: 13px;
+  text-align: right;
+  border-collapse: collapse;
+}
+.ev-body tr > * {
+  font-weight: 400;
+  padding: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.ev-body tr > *:first-child {
+  text-align: left;
+}
+.ev-body button,
+.pr-panel .ev-open {
+  color: var(--accent);
+  cursor: pointer;
+}
+.ev-body .ev-active {
+  background: var(--pale);
+}
+.ev-body details {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  cursor: pointer;
+}
+.ev-list {
+  overflow: auto;
+  max-height: 190px;
+}
+.ev-score {
+  display: flex;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--pale);
+  margin-bottom: 6px;
+}
+.ev-score span {
+  flex: 1;
+}
+.ev-score b {
+  font-size: 17px;
+  margin: 0 5px;
+}
+.pr-panel .ev-open {
+  display: block;
+  width: 100%;
+  padding: 9px 6px;
+  margin-bottom: 10px;
+  background: var(--pale);
+  font-weight: 500;
+  border-radius: 5px;
+}
+
+.ev-key {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  font-size: 12px;
+  display: grid;
+  gap: 5px;
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 10px 13px;
+  box-shadow: 0 1px 5px #10294129;
+  pointer-events: none;
+}
+.ev-key span {
+  display: flex;
+  min-width: 120px;
+}
+.ev-key i {
+  height: 6px;
+  flex: 1;
+}
+.ev-key small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}

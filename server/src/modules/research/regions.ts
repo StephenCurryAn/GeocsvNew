@@ -9,6 +9,8 @@ import Papa from 'papaparse';
 import { randomUUID } from 'node:crypto';
 import { researchLocalAccess } from './access';
 import { projects } from './projects';
+import { createGuideRouter } from './guide';
+import { weifang } from './weifang';
 import { schemaForColumns } from './fieldSchema';
 
 type Row = Record<string, unknown>;
@@ -356,6 +358,8 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
     }
   });
   r.use(root + '/projects', projects(pool));
+  r.use(root + '/guide', createGuideRouter(pool));
+  r.post(root + '/weifang', weifang(pool));
   const guard =
     (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
       try {
