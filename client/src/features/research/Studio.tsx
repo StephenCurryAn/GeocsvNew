@@ -48,23 +48,17 @@ import {
 } from './pivot';
 import { StudioMap } from './StudioMap';
 import { Field, Matrix, PlanBar, Workflow } from './Panels';
-import { Library, type Binding } from './Library';
+import { Library } from './Library';
 import './studio.css';
 import './session11.css';
 import { EventJoin } from './EventStudy';
+import { loadReview, type Shot } from './scenes/model';
+const Scenes = lazy(() => import('./scenes/Scenes'));
 const FlowEditor = lazy(() => import('./flow/Workflow'));
 const requested = new URLSearchParams(location.search).get('run');
 const atlas = new URLSearchParams(location.search).get('atlas');
 
-type Run = {
-  status: 'idle' | 'running' | 'failed' | 'succeeded';
-  progress: number;
-  rows?: Unit[];
-  features?: Pack['features'];
-  binding?: Binding;
-  error?: string;
-  runId?: string;
-};
+import { packFor, warmed, type Run } from './studyData';
 type Finding = {
   branch?: string;
   artifact?: string;
@@ -96,7 +90,8 @@ const tabs = ['交叉透视', '街镇明细', '分析流程'];
 const blank: Run = { status: 'idle', progress: 0 };
 async function requestRun(start = false): Promise<Run> {
   const response = await fetch(
-    '/api/research/' + (start ? 'run' : requested ? 'status?id=' + encodeURIComponent(requested) : 'status'),
+    '/api/research/' +
+      (start ? 'run' : requested ? 'status?excludeGeometry=1&id=' + encodeURIComponent(requested) : 'status'),
     {
       method: start ? 'POST' : 'GET',
       cache: 'no-store',
@@ -108,6 +103,12 @@ async function requestRun(start = false): Promise<Run> {
 }
 export default function Studio() {
   const q = new URLSearchParams(location.search);
+  if (q.has('scene') || q.has('scenes'))
+    return (
+      <Suspense fallback="读取场景…">
+        <Scenes />
+      </Suspense>
+    );
   return !requested && !['example', 'atlas', 'flow', 'copilot', 'findings'].some((k) => q.has(k)) ? (
     <Start />
   ) : (
@@ -131,35 +132,25 @@ function AnalysisStudio() {
       });
     return () => ac.abort();
   }, []);
+  const [review, restoreReview] = useState<Shot>();
   const pollKey = requested || run.runId;
   useEffect(() => {
     let closed = false,
       timer: number;
     async function poll() {
       try {
-        const next = await requestRun();
+        const ready = requested ? await warmed(requested) : undefined;
+        const next = ready?.run ?? (await requestRun());
         if (closed) return;
-        if (requested && next.status === 'succeeded' && !next.features) {
-          const backup = await fetch('/research/units.json').then((r) => r.json());
+        if (requested && next.status === 'succeeded') {
+          const query = new URLSearchParams(location.search);
+          const [data, shot] = await Promise.all([
+            ready?.pack ?? packFor(next),
+            query.has('review') ? loadReview(query) : undefined,
+          ]);
+          if (!closed) restoreReview(shot);
           if (closed) return;
-          setPack(backup);
-        }
-        if (requested && next.rows && next.features) {
-          const coords = next.features.flatMap((f) =>
-            f.geometry.type === 'Polygon' ? f.geometry.coordinates.flat() : f.geometry.coordinates.flat(2),
-          );
-          const bounds = coords.reduce(
-            ([x, y, X, Y], [a, b]) => [Math.min(x, a), Math.min(y, b), Math.max(X, a), Math.max(Y, b)],
-            [180, 90, -180, -90],
-          );
-          setPack({
-            rows: next.rows,
-            features: next.features,
-            regionId: next.binding?.mode === 'region' ? (next.binding.project?.root ?? requested) : undefined,
-            version: requested,
-            roads: next.binding?.roads !== 'osm' ? next.binding?.roads : undefined,
-            bounds: next.binding?.boundary === 'town' || next.binding?.reference ? undefined : bounds,
-          });
+          setPack(data);
         }
         status(next);
         if (next.status === 'running') timer = window.setTimeout(poll, 1000);
@@ -204,6 +195,7 @@ function AnalysisStudio() {
   if (!pack) return <div className="rs-loading">{error || '载入潍坊街镇参考面…'}</div>;
   return (
     <Workspace
+      review={review}
       seed={pack}
       run={run}
       start={async () => {
@@ -217,40 +209,54 @@ function AnalysisStudio() {
   );
 }
 
-function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Promise<void> }) {
+function Workspace({
+  seed,
+  run,
+  start,
+  review,
+}: {
+  review?: Shot;
+  seed: Pack;
+  run: Run;
+  start: () => Promise<void>;
+}) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [toast, holder] = message.useMessage();
   const numeric = run.binding?.fields?.filter((f) => f.type === 'number') ?? [];
-  const [plan, setPlan] = useState(initial),
+  const [plan, setPlan] = useState(review?.plan ?? initial),
     [view, setView] = useState<View>(() =>
-      run.binding?.generic && numeric.length
-        ? {
-            ...defaultView,
-            points: run.binding.mode === 'region' && (run.binding.summary?.total ?? 0) < 3000,
-            solid: !run.binding.project?.lisaKey,
-            ...(run.binding.reference ? { grading: { k: 5, method: 'quantile' as const, zero: true } } : {}),
-            color: (run.binding.mode === 'region'
-              ? (numeric.find((f) => f.label === '每百平方公里点位数') ?? numeric[0])
-              : numeric[0]
-            ).key as View['color'],
-            height: (
-              (run.binding.reference && !run.binding.project?.lisaKey
-                ? numeric.find((f) => f.key === 'base')
-                : undefined) ??
-              numeric.find(
-                (f) =>
-                  f.key ===
-                  run.binding?.fields?.find((field) => field.key === run.binding?.project?.lisaKey)?.origin
-                    ?.options?.field,
-              ) ??
-              (run.binding.mode === 'spatial'
-                ? (numeric.find((f) => f.label === '线网密度') ??
-                  numeric.find((f) => f.label === '末期分类占比') ??
-                  numeric[0])
-                : numeric[0])
-            ).key as View['height'],
-          }
-        : defaultView,
+      review
+        ? review.view
+        : run.binding?.generic && numeric.length
+          ? {
+              ...defaultView,
+              points: run.binding.mode === 'region' && (run.binding.summary?.total ?? 0) < 3000,
+              solid: !run.binding.project?.lisaKey,
+              ...(run.binding.reference
+                ? { grading: { k: 5, method: 'quantile' as const, zero: true } }
+                : {}),
+              color: (run.binding.mode === 'region'
+                ? (numeric.find((f) => f.label === '每百平方公里点位数') ?? numeric[0])
+                : numeric[0]
+              ).key as View['color'],
+              height: (
+                (run.binding.reference && !run.binding.project?.lisaKey
+                  ? numeric.find((f) => f.key === 'base')
+                  : undefined) ??
+                numeric.find(
+                  (f) =>
+                    f.key ===
+                    run.binding?.fields?.find((field) => field.key === run.binding?.project?.lisaKey)?.origin
+                      ?.options?.field,
+                ) ??
+                (run.binding.mode === 'spatial'
+                  ? (numeric.find((f) => f.label === '线网密度') ??
+                    numeric.find((f) => f.label === '末期分类占比') ??
+                    numeric[0])
+                  : numeric[0])
+              ).key as View['height'],
+            }
+          : defaultView,
     );
   const clusterKey = run.binding?.project?.lisaKey;
   const firstCode =
@@ -270,7 +276,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
     [templates, launch] = useState(0);
   const [restoreKey, refresh] = useState(0);
   const [immersive, expand] = useState(atlas !== null);
-  const [code, track] = useState(firstCode),
+  const [code, track] = useState(review?.code ?? firstCode),
     [active, highlight] = useState(false),
     [brush, frame] = useState<string[]>([]);
   const [left, openL] = useState(innerWidth >= 1000),
@@ -286,7 +292,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
   const [history, remember] = useState<Plan[]>([]);
   const dataset = useMemo(() => {
     const next = run.rows;
-    if (!next) return seed;
+    if (!next || seed.rows === next) return seed;
     const values = new Map(next.map((u) => [u.code, u]));
     return { ...seed, rows: seed.rows.map((u) => ({ ...u, ...values.get(u.code), anchor: u.anchor })) };
   }, [seed, run.rows]);
@@ -384,10 +390,10 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
       .then((items: Array<Finding & { codes: string[] }>) => {
         if (!dead)
           save(
-            items.map((item) => ({
-              ...item,
-              rows: (run.rows ?? seed.rows).filter((u) => item.codes.includes(u.code)),
-            })),
+            items.map((item) => {
+              const codes = new Set(item.codes);
+              return { ...item, rows: (run.rows ?? seed.rows).filter((u) => codes.has(u.code)) };
+            }),
           );
       })
       .catch(() => {
@@ -397,7 +403,14 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
       dead = true;
     };
   }, [endpoint, flowId, seed, toast, run.rows]);
-  async function store(p = plan, units = rows, focusCode = code, branch?: string, artifact?: string) {
+  async function store(
+    p = plan,
+    units = rows,
+    focusCode = code,
+    branch?: string,
+    artifact?: string,
+    extra?: Partial<Shot>,
+  ) {
     if (!flowId || !units.length) return;
     const m = [...maps][0];
     const camera = m && {
@@ -418,6 +431,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
       camera,
       branch,
       artifact,
+      ...extra,
     };
     try {
       const r = await fetch(endpoint, {
@@ -849,7 +863,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
             <button className="active" onClick={() => open('')}>
               场景工作台
             </button>
-            <button onClick={() => open('场景应用')}>场景应用</button>
+            <button onClick={() => location.assign('?studio&scenes')}>场景应用</button>
           </nav>
           <div className="rs-title">
             {title} <small>{!binding?.generic && years[0] + ' — ' + years[2]}</small>
@@ -884,8 +898,9 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                 suspended={immersive}
                 key={flowId + restoreKey}
                 draft=""
-                fromStudio={!!snapshot}
-                preferred={returnBranch}
+                review={snapshot ? undefined : review}
+                fromStudio={!!snapshot || !!review}
+                preferred={snapshot ? returnBranch : review?.branch}
                 runId={flowId}
                 binding={binding}
                 pack={dataset}
@@ -901,7 +916,7 @@ function Workspace({ seed, run, start }: { seed: Pack; run: Run; start: () => Pr
                 onSave={store}
                 drawView={draw}
                 onTrack={track}
-                preferredArtifact={snapshot?.artifact}
+                preferredArtifact={snapshot?.artifact ?? review?.artifact}
               />
             </Suspense>
           )}

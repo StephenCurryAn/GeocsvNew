@@ -28,6 +28,8 @@ export type Mapping = {
   parentCode: string;
   parentUnitCode: string;
   parentUnitName: string;
+  scaleMetric: string;
+  parentMetric: string;
 };
 export type Outcome = { label: string; url: string; runId: string; stats?: string };
 export async function columns(file: File, role: Role): Promise<string[]> {
@@ -60,6 +62,8 @@ export async function columns(file: File, role: Role): Promise<string[]> {
 const find = (cols: string[] | undefined, re: RegExp) => cols?.find((k) => re.test(k)) || '';
 export function mappings(cols: Columns): Mapping {
   return {
+    scaleMetric: find(cols.areas, /^(road|road_density|路网密度|线网密度)$/i),
+    parentMetric: find(cols.parentAreas, /^(road|road_density|路网密度|线网密度)$/i),
     eventId: find(cols.eventTable, /^(event_id|project_key|id|批次|事件编号)$/i),
     eventCode: find(cols.eventTable, /^(code|unit_id|区域编码|村编码|编码)$/i),
     parentCode: find(cols.eventTable, /^(parent_code|town_code|上级编码|街镇编码)$/i),
@@ -99,25 +103,29 @@ function pickField(fields: Field[], label: RegExp) {
   if (!f) throw Error('找不到用于检验的指标');
   return f.key;
 }
-async function corr(runId: string, fields: Field[]): Promise<string> {
+async function corr(runId: string, fields: Field[], requested?: [string, string]): Promise<string> {
   const nums = fields.filter(
-    (f) => f.type === 'number' && !/面积|人口|Moran|局部 p|校正 p|交叉口|边缘|距国省道/i.test(f.label),
+    (f) =>
+      f.type === 'number' &&
+      (requested || !/面积|人口|Moran|局部 p|校正 p|交叉口|边缘|距国省道/i.test(f.label)),
   );
   // Prefer the requested substantive measures over incidental area or test columns.
-  const a =
-    nums.find((f) => /^街道坑洞投诉$/.test(f.label)) ||
-    nums.find((f) => /路网密度|线网密度|河网密度/.test(f.label)) ||
-    nums.find((f) => /点位数|批次密度|事件关联密度/.test(f.label));
-  const b =
-    nums.find((f) => /^巷道坑洞投诉$/.test(f.label)) ||
-    nums.find((f) => f.key !== a?.key && /每万人点位数|事件关联密度/.test(f.label)) ||
-    nums.find((f) => f.key !== a?.key && /每百平方公里点位数/.test(f.label)) ||
-    nums.find(
-      (f) => f.key !== a?.key && /每万人点位数|点位数|批次密度|事件关联密度|建成占比净变化/.test(f.label),
-    );
+  const a = requested
+    ? nums.find((f) => f.key === requested[0])
+    : nums.find((f) => /^街道坑洞投诉$/.test(f.label)) ||
+      nums.find((f) => /路网密度|线网密度|河网密度/.test(f.label)) ||
+      nums.find((f) => /点位数|批次密度|事件关联密度/.test(f.label));
+  const b = requested
+    ? nums.find((f) => f.key === requested[1])
+    : nums.find((f) => /^巷道坑洞投诉$/.test(f.label)) ||
+      nums.find((f) => f.key !== a?.key && /每万人点位数|事件关联密度/.test(f.label)) ||
+      nums.find((f) => f.key !== a?.key && /每百平方公里点位数/.test(f.label)) ||
+      nums.find(
+        (f) => f.key !== a?.key && /每万人点位数|点位数|批次密度|事件关联密度|建成占比净变化/.test(f.label),
+      );
   if (!a || !b || a.key === b.key) return '请在工作台选择两个研究指标进行相关分析';
   const pairFields = [a, b];
-  const response = await fetch('/api/research/status?id=' + encodeURIComponent(runId));
+  const response = await fetch('/api/research/status?excludeGeometry=1&id=' + encodeURIComponent(runId));
   const run = await response.json();
   if (!response.ok) throw Error(run.error || '读取研究失败');
   const { correlations } = await import('../scatter');
@@ -256,6 +264,14 @@ export async function executeCustom(
     );
     return request<Project>('/projects/' + project.runId, form);
   }
+  async function scaleCorr(project: Project, metric: string) {
+    const x = project.fields.find((f) => f.label === metric && f.type === 'number');
+    const y = project.fields.find((f) => f.label === '事件关联密度' && f.type === 'number');
+    if (!x || !y || x.key === y.key) throw Error('请选择子级与上级边界中的数值对照指标');
+    return corr(project.runId, project.fields, [x.key, y.key]);
+  }
+  if (enabled('scaleCompare') && (!m.scaleMetric || !m.parentMetric))
+    throw Error('请绑定子级和上级数值对照指标');
   const outcomes: Outcome[] = [];
   if (enabled('eventMatch')) {
     progress('创建统计单元');
@@ -273,7 +289,7 @@ export async function executeCustom(
         plan.title + ' · 上级',
       );
       const parent = await events(parentBase, m.parentCode);
-      const stats = enabled('scaleCompare') ? await corr(parent.runId, parent.fields) : undefined;
+      const stats = enabled('scaleCompare') ? await scaleCorr(parent, m.parentMetric) : undefined;
       outcomes.push({ label: '上级全量', url: runLink(parent.runId), runId: parent.runId, stats });
       const links = result.fields.find((f) => f.origin?.prop === 'links');
       if (!links || !files.eventTable) throw Error('无法读取子级事件审计');
@@ -298,7 +314,7 @@ export async function executeCustom(
         { type: 'text/csv' },
       );
       const same = await events(parentBase, m.parentCode, subset);
-      const sameStats = enabled('scaleCompare') ? await corr(same.runId, same.fields) : undefined;
+      const sameStats = enabled('scaleCompare') ? await scaleCorr(same, m.parentMetric) : undefined;
       outcomes.push({
         label: '上级 · 子级命中同源',
         url: runLink(same.runId),
@@ -383,8 +399,11 @@ export async function executeCustom(
     const field = pickField(result.fields, /点位数|事件关联密度|线网密度|分类占比变化|分类占比/);
     result = await lisa(result.runId, field);
   }
-  const stats =
-    enabled('correlation') || enabled('scaleCompare') ? await corr(result.runId, result.fields) : undefined;
+  const stats = enabled('scaleCompare')
+    ? await scaleCorr(result, m.scaleMetric)
+    : enabled('correlation')
+      ? await corr(result.runId, result.fields)
+      : undefined;
   return [
     { label: plan.title, url: runLink(result.runId, enabled('lisa')), runId: result.runId, stats },
     ...outcomes,

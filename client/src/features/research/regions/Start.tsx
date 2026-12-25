@@ -244,9 +244,7 @@ export function Start() {
           <button onClick={() => (last ? location.assign(runUrl(last.id)) : start('blank'))}>
             场景工作台
           </button>
-          <button onClick={() => location.assign((last ? runUrl(last.id) : '?studio&example') + '&findings')}>
-            场景应用
-          </button>
+          <button onClick={() => location.assign('?studio&scenes')}>场景应用</button>
         </nav>
         <div className="rs-head-end">
           <details className="guide-home-more">

@@ -1,0 +1,122 @@
+{
+  "18": {
+    "first": {
+      "ms": 6761,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 21593075,
+          "decodedBytes": 21592775,
+          "ms": 2290,
+          "end": 3148
+        },
+        {
+          "resource": "status",
+          "transferBytes": 21593075,
+          "decodedBytes": 21592775,
+          "ms": 1518,
+          "end": 2375
+        }
+      ]
+    },
+    "otherVersion": {
+      "ms": 4333,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 23201719,
+          "decodedBytes": 23201419,
+          "ms": 1204,
+          "end": 1497
+        },
+        {
+          "resource": "status",
+          "transferBytes": 23201719,
+          "decodedBytes": 23201419,
+          "ms": 1537,
+          "end": 1830
+        }
+      ]
+    },
+    "return": {
+      "ms": 4055,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 21593075,
+          "decodedBytes": 21592775,
+          "ms": 1705,
+          "end": 1868
+        },
+        {
+          "resource": "status",
+          "transferBytes": 21593075,
+          "decodedBytes": 21592775,
+          "ms": 1295,
+          "end": 1459
+        }
+      ]
+    }
+  },
+  "19": {
+    "first": {
+      "ms": 3790,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 1119494,
+          "decodedBytes": 5411931,
+          "ms": 350,
+          "end": 663
+        },
+        {
+          "resource": "geometry",
+          "transferBytes": 4134758,
+          "decodedBytes": 15713990,
+          "ms": 61,
+          "end": 757
+        }
+      ]
+    },
+    "otherVersion": {
+      "ms": 2813,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 1200000,
+          "decodedBytes": 7020575,
+          "ms": 373,
+          "end": 414
+        },
+        {
+          "resource": "geometry",
+          "transferBytes": 0,
+          "decodedBytes": 15713990,
+          "ms": 26,
+          "end": 471
+        }
+      ]
+    },
+    "return": {
+      "ms": 2717,
+      "requests": [
+        {
+          "resource": "status",
+          "transferBytes": 1119494,
+          "decodedBytes": 5411931,
+          "ms": 270,
+          "end": 315
+        },
+        {
+          "resource": "geometry",
+          "transferBytes": 0,
+          "decodedBytes": 15713990,
+          "ms": 26,
+          "end": 370
+        }
+      ]
+    },
+    "chapterTextMs": 447,
+    "chapterRenderMs": 1980
+  }
+}

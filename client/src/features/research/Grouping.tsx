@@ -121,6 +121,12 @@ function Binning({
         {zero && <span>零值 {counts.get(0) || 0}</span>}
         <span>缺测 {counts.get(-1) || 0}</span>
       </div>
+      {!!cuts.length && (
+        <details className="rg-cut-precision">
+          <summary>完整切点</summary>
+          <p>{cuts.map(String).join('，')}</p>
+        </details>
+      )}
     </section>
   );
 }

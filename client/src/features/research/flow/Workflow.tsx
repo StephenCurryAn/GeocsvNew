@@ -44,13 +44,22 @@ import './editor.css';
 import './workspace.css';
 
 const empty: Document = { graph: null, outputs: {}, revision: 0, history: [] };
+import type { Shot } from '../scenes/model';
 type Props = {
+  review?: Shot;
   layers: ReactNode;
   maps: Set<GLMap>;
   right: boolean;
   templatesKey: number;
   evidenceKey: number;
-  onSave: (p: Plan, units: Unit[], code: string, branch: string, artifact: string) => void;
+  onSave: (
+    p: Plan,
+    units: Unit[],
+    code: string,
+    branch: string,
+    artifact: string,
+    extra?: Partial<Shot>,
+  ) => void;
   drawView: (v: Partial<View>) => void;
   onTrack: (c: string) => void;
   draft: string;
@@ -81,6 +90,7 @@ type Run = { id: string; title: string; date: string; count: number; revision: n
 const first = (graph: Graph) => branches(graph)[0]?.id ?? graph.nodes[0].id;
 export default function Workflow({
   draft,
+  review,
   fromStudio,
   preferred,
   preferredArtifact,
@@ -107,7 +117,7 @@ export default function Workflow({
   const density = binding?.fields?.find((f) => f.label === '每百平方公里点位数');
   const paramsUrl = new URLSearchParams(location.search);
   const [data, openData] = useState(paramsUrl.has('data'));
-  const [topicKey, showTopic] = useState(binding?.project?.lisaKey ?? '');
+  const [topicKey, showTopic] = useState(review?.topicKey ?? binding?.project?.lisaKey ?? '');
   const [preview, showPreview] = useState<Topic>();
   const [savingTopic, writing] = useState(false);
   const [panel, setPanel] = useState(paramsUrl.has('moran') ? 'moran' : '');
@@ -150,7 +160,9 @@ export default function Workflow({
     [redo, queue] = useState<Graph[]>([]),
     [fit, refit] = useState(0);
   const [startAI] = useState(() => new URLSearchParams(location.search).has('copilot'));
-  const [pair, setPair] = useState<string[]>(),
+  const [shown, showPair] = useState<string[]>([]);
+  const [category, chooseCategory] = useState(review?.category);
+  const [pair, setPair] = useState<string[] | undefined>(review?.pair),
     [input, compose] = useState(draft);
   const [turns, setTurns] = useState<Turn[]>([]),
     [semantic, model] = useState(false),
@@ -313,6 +325,8 @@ export default function Workflow({
         setRuns(r.flows);
         const saved = t.templates.find((item) => item.id === presetId && compatible(item.graph));
         const graph = saved?.graph ?? d.graph;
+        if (review?.pair && review.camera)
+          setTimeout(() => maps.forEach((m) => m.jumpTo(review.camera)), 600);
         if (presetId) {
           const url = new URL(location.href);
           url.searchParams.delete('template');
@@ -362,7 +376,20 @@ export default function Workflow({
     return () => {
       dead = true;
     };
-  }, [runId, binding, presetId, startAI, fromStudio, preferred, plan, preferredArtifact, compatible, track]);
+  }, [
+    runId,
+    binding,
+    presetId,
+    startAI,
+    fromStudio,
+    preferred,
+    plan,
+    preferredArtifact,
+    compatible,
+    track,
+    review,
+    maps,
+  ]);
   useEffect(() => {
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -567,7 +594,57 @@ export default function Workflow({
   const subset = ids ? new Set(ids) : null;
   const rows = subset ? pack.rows.filter((u) => subset.has(u.code)) : filtered ? [] : pack.rows;
   const group = new Set(getCell(result, focus.code)?.codes);
-  const [brushed, brush] = useState<string[]>([]);
+  const [brushed, brush] = useState<string[]>(review?.brush ?? []);
+  function capture() {
+    if (!active || !result) return;
+    const m = [...maps][0];
+    const camera = m && {
+      center: m.getCenter().toArray(),
+      zoom: m.getZoom(),
+      pitch: m.getPitch(),
+      bearing: m.getBearing(),
+    };
+    const side = (id: string) => {
+      const b = choices.find((a) => a.id === id);
+      if (!b || !out[id] || !camera) return;
+      const codes = out[b.parent!]?.codes ?? pack.rows.map((u) => u.code);
+      const topicKey =
+        schema.find((f) => f.origin?.prop === 'cluster' && (f.key === b.params.row || f.key === b.params.col))
+          ?.key ?? '';
+      return {
+        branch: id,
+        plan: b.params,
+        artifact: out[id].id,
+        code: focus.code,
+        run: runId,
+        view: { ...view, color: b.params.metric, solid: camera.pitch > 0 },
+        topicKey,
+        n: codes.length,
+        codes,
+        category,
+        camera,
+      };
+    };
+    if (tab === 'compare') {
+      const a = side(shown[0]),
+        b = side(shown[1]);
+      if (!a || !b) return fail('请先运行两个比较分支');
+      const keep = new Set(a.codes);
+      return onSave(
+        a.plan,
+        pack.rows.filter((u) => keep.has(u.code)),
+        a.code,
+        a.branch,
+        a.artifact,
+        { ...a, peer: b },
+      );
+    }
+    onSave(active.params, rows, focus.code, active.id, result.id, {
+      brush: brushed,
+      topicKey,
+      view: topic?.field ? { ...view, color: topic.field as View['color'] } : view,
+    });
+  }
   const locate = (key: string) => {
     brush([]);
     track(key);
@@ -772,8 +849,9 @@ export default function Workflow({
           )}
           {result && tab !== 'history' && (
             <button
-              disabled={locked || changed || !rows.length}
-              onClick={() => onSave(active.params, rows, focus.code, active.id, result.id)}
+              disabled={locked || changed || !rows.length || !!preview || tab === 'flow'}
+              title={preview ? '请先把空间检验写入项目' : tab === 'flow' ? '切换至地图保存视角' : undefined}
+              onClick={capture}
             >
               保存发现
             </button>
@@ -813,6 +891,10 @@ export default function Workflow({
           )}
           {ready && tab === 'compare' && (
             <BranchCompare
+              sharedMaps={maps}
+              onPairChange={showPair}
+              initialCategory={review?.category}
+              onCategoryChange={chooseCategory}
               schema={schema}
               pairIds={pair?.every((id) => branches(g).some((b) => b.id === id)) ? pair : undefined}
               g={g}
@@ -829,6 +911,7 @@ export default function Workflow({
           {tab === 'map' && (
             <div className="rs-canvas">
               <StudioMap
+                camera={review?.camera}
                 topic={topic}
                 schema={schema}
                 pack={pack}
@@ -1082,6 +1165,7 @@ export default function Workflow({
 
         {tab !== 'history' && active && (
           <Bottom
+            xy={review?.xy}
             selected={brushed.length ? brushed : [focus.code]}
             brush={(ids) => {
               brush(ids);

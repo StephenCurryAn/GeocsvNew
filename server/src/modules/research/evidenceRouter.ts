@@ -434,29 +434,33 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
   });
   r.post(root + '/findings', async (req, res) => {
     try {
-      const s = req.body;
-      if (
-        !s ||
-        typeof s.code !== 'string' ||
-        !s.plan ||
-        !s.view ||
-        !Array.isArray(s.codes) ||
-        s.codes.length > 50000 ||
-        !s.codes.includes(s.code)
-      )
-        throw Error('无效的发现');
-      const check = await pool.query(
-        'SELECT count(*) AS n FROM geocsv_research_units WHERE run_id=$1 AND unit_code=ANY($2::text[])',
-        [req.params.run, s.codes],
-      );
-      if (Number(check.rows[0].n) !== s.codes.length) throw Error('样本范围无效');
-      if (s.artifact) {
-        const artifact = await pool.query(
-          "SELECT node,output FROM geocsv_research_flow_artifacts WHERE id=$1 AND run_id=$2 AND node->>'id'=$3 AND node->'params'=$4::jsonb",
-          [s.artifact, req.params.run, s.branch, JSON.stringify(s.plan)],
+      if (req.body?.peer && (req.body.peer.run !== req.params.run || !req.body.peer.artifact || req.body.peer.peer))
+        throw Error('对照发现必须来自同一研究版本的分支');
+      for (const s of req.body?.peer ? [req.body, req.body.peer] : [req.body]) {
+        if (
+          !s ||
+          typeof s.code !== 'string' ||
+          !s.plan ||
+          !s.view ||
+          !Array.isArray(s.codes) ||
+          s.codes.length > 50000 ||
+          (s === req.body && !s.codes.includes(s.code))
+        )
+          throw Error('无效的发现');
+        const check = await pool.query(
+          'SELECT count(*) AS n FROM geocsv_research_units WHERE run_id=$1 AND unit_code=ANY($2::text[])',
+          [req.params.run, s.codes],
         );
-        if (!artifact.rowCount) throw Error('节点结果与当前分析版本不一致');
+        if (Number(check.rows[0].n) !== s.codes.length) throw Error('样本范围无效');
+        if (s.artifact) {
+          const artifact = await pool.query(
+            "SELECT node,output FROM geocsv_research_flow_artifacts WHERE id=$1 AND run_id=$2 AND node->>'id'=$3 AND node->'params'=$4::jsonb",
+            [s.artifact, req.params.run, s.branch, JSON.stringify(s.plan)],
+          );
+          if (!artifact.rowCount) throw Error('节点结果与当前分析版本不一致');
+        }
       }
+      const s = req.body;
       const id = randomUUID();
       await pool.query('INSERT INTO research_findings(id,run_id,snapshot) VALUES($1,$2,$3)', [
         id,

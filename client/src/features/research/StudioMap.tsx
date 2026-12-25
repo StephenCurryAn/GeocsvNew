@@ -18,6 +18,8 @@ import './label.css';
 import { lisaColors } from './regions/lisaColors';
 import type { Topic } from './regions/MoranStudy';
 type MapProps = {
+  camera?: { center: [number, number]; zoom: number; pitch: number; bearing: number };
+  presenting?: boolean;
   topic?: Topic;
   pack: Pack;
   schema?: DataField[];
@@ -418,7 +420,12 @@ export function StudioMap(props: MapProps) {
     const ctx = active.current;
     if (!ctx) return;
     const { map, overlay } = ctx;
-    if (prev.pack !== props.pack) refreshLabelsRef.current();
+    if (prev.pack !== props.pack) {
+      refreshLabelsRef.current();
+      delete host.current!.dataset.settled;
+      host.current!.dataset.featureCount = String(props.pack.features.length);
+    }
+
     updateLabelsRef.current();
     if (map.getLayer('lakes') && (prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap)) {
       map.setPaintProperty('lakes', 'fill-color', props.dark ? '#14405c' : '#c4dff2');
@@ -442,6 +449,24 @@ export function StudioMap(props: MapProps) {
     )
       overlay.setProps({ layers: createLayers(props) });
   }, [props]);
+  useEffect(() => {
+    const m = active.current?.map,
+      target = props.camera;
+    if (!m || !target || !live || [...props.maps][0] !== m) return;
+    // Wait for both panes to resize before starting a synchronized flight.
+    const timer = setTimeout(() => {
+      const here = m.getCenter();
+      if (
+        Math.abs(here.lng - target.center[0]) + Math.abs(here.lat - target.center[1]) < 0.000001 &&
+        Math.abs(m.getZoom() - target.zoom) < 0.001 &&
+        Math.abs(m.getPitch() - target.pitch) < 0.01 &&
+        Math.abs(m.getBearing() - target.bearing) < 0.01
+      )
+        return;
+      m.flyTo({ ...target, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 790 });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [props.camera, props.maps, live]);
   const provider = props.view.provider ?? (props.pack.bounds ? 'ofm' : 'local');
   const b = props.pack.bounds;
   const localCredit =
@@ -492,6 +517,8 @@ export function StudioMap(props: MapProps) {
       }
       for (const layer of style.layers) {
         if (layer.type === 'symbol' && !props.view.labels) continue;
+        if (layer.type === 'symbol')
+          layer.layout = { ...layer.layout, 'text-padding': 16, 'symbol-avoid-edges': true };
         map.addLayer({ ...layer, id: 'global-' + layer.id });
         installed.unshift('global-' + layer.id);
       }
@@ -512,10 +539,11 @@ export function StudioMap(props: MapProps) {
   }, [provider, live, props.dark, props.view.baseMap, props.view.labels, localCredit]);
   useEffect(() => {
     const c = active.current;
+    if (props.presenting) return;
     // Only one synchronized map should drive the camera animation.
     if (c && c.map === [...state.current.maps][0])
       c.map.easeTo({ pitch: props.view.solid ? 47 : 0, bearing: props.view.solid ? -13 : 0, duration: 350 });
-  }, [props.view.solid]);
+  }, [props.view.solid, props.presenting]);
   useEffect(() => {
     const el = host.current!,
       p = state.current;
@@ -530,7 +558,7 @@ export function StudioMap(props: MapProps) {
         minZoom: p.pack.bounds ? 1 : 6.2,
         maxZoom: 20,
         maxPitch: 65,
-        canvasContextAttributes: { antialias: true },
+        canvasContextAttributes: { antialias: true, preserveDrawingBuffer: !!p.presenting },
         renderWorldCopies: false,
       });
     } catch {
@@ -546,7 +574,7 @@ export function StudioMap(props: MapProps) {
             zoom: other.getZoom(),
             pitch: other.getPitch(),
           }
-        : camera(map, p.view.solid, p.pack.bounds),
+        : (p.camera ?? camera(map, p.view.solid, p.pack.bounds)),
     );
     p.maps.add(map);
     map.addControl(new ScaleControl({ maxWidth: 93, unit: 'metric' }), 'bottom-right');
@@ -643,6 +671,11 @@ export function StudioMap(props: MapProps) {
           y = point.y + dy;
         const radius = Math.max(32, ((element.firstElementChild as HTMLElement)?.offsetWidth || 0) / 2 + 10);
         const visible =
+          !(x > el.clientWidth - 97 && Math.abs(y - el.clientHeight / 2) < 102) &&
+          x > radius &&
+          x < el.clientWidth - radius &&
+          y > 14 &&
+          y < el.clientHeight - (x > el.clientWidth - 140 ? 65 : 33) &&
           (!sparse || !local || local.code === latest.focus.code || (!latest.topic && i % 10 === 0)) &&
           (i < localLabels.length ||
             (latest.view.baseMap && (!latest.pack.bounds || latest.view.provider === 'local'))) &&
@@ -679,7 +712,7 @@ export function StudioMap(props: MapProps) {
 
     map.on('move', (e) => {
       updateLabels();
-      if ('synced' in e) return;
+      if ('synced' in e || 'resizing' in e) return;
       for (const peer of p.maps)
         if (peer !== map)
           peer.jumpTo(
@@ -694,7 +727,8 @@ export function StudioMap(props: MapProps) {
     });
     map.once('load', () => {
       map.addControl(overlay);
-      map.once('idle', () => {
+      map.on('idle', () => {
+        el.dataset.settled = state.current.pack.version;
         el.dataset.rendered = 'true';
         el.dataset.featureCount = String(state.current.pack.features.length);
       });
@@ -714,6 +748,8 @@ export function StudioMap(props: MapProps) {
         const f = overlay.pickObject({ x, y, layerIds: ['form', 'form3D'], radius: 2 })?.object;
         return state.current.pack.rows.find((u) => u.code === f?.properties?.code);
       };
+      if (state.current.presenting && state.current.camera && state.current.maps.size === 1)
+        map.jumpTo(state.current.camera);
       map.on('click', (e) => {
         const u = pick(e.point.x, e.point.y);
         if (u) state.current.onPick(u);
@@ -730,12 +766,15 @@ export function StudioMap(props: MapProps) {
         );
       });
       map.on('mouseout', () => setTip(undefined));
-      map.on('movestart', () => setTip(undefined));
+      map.on('movestart', () => {
+        delete el.dataset.settled;
+        setTip(undefined);
+      });
     });
     const resize = new ResizeObserver(() => {
-      map.resize();
+      map.resize({ resizing: true });
       updateLabels();
-      map.jumpTo(camera(map, state.current.view.solid, state.current.pack.bounds));
+      if (!state.current.camera) map.jumpTo(camera(map, state.current.view.solid, state.current.pack.bounds));
     });
     resize.observe(el);
     return () => {
@@ -786,7 +825,12 @@ export function StudioMap(props: MapProps) {
         <button title="回到全市" onClick={reset}>
           <Crosshair />
         </button>
-        <button title="框选单元代表点" className={brush ? 'on' : ''} onClick={() => setBrush(!brush)}>
+        <button
+          hidden={props.presenting}
+          title="框选单元代表点"
+          className={brush ? 'on' : ''}
+          onClick={() => setBrush(!brush)}
+        >
           <Scan />
         </button>
       </div>

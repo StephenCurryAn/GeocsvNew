@@ -7,6 +7,7 @@ import { Grouping } from '../Grouping';
 import { DynamicMatrix } from '../DynamicMatrix';
 import { fields as builtins, metrics, type DataField, type Unit, type Plan } from '../pivot';
 type Props = {
+  xy?: string[];
   rows: Unit[];
   selected: string[];
   brush: (v: string[]) => void;
@@ -26,6 +27,7 @@ type Props = {
 };
 const night = themeQuartz.withPart(colorSchemeDark);
 export function Bottom({
+  xy,
   selected,
   brush,
   onBranch,
@@ -43,7 +45,7 @@ export function Bottom({
   regional,
   inspector,
 }: Props) {
-  const [scatter, plot] = useState(false),
+  const [scatter, plot] = useState(!!xy),
     [details, detail] = useState(!!regional && !new URLSearchParams(location.search).has('lisa')),
     [closed, close] = useState(false);
   const schema = fields.length
@@ -104,6 +106,7 @@ export function Bottom({
       {!closed &&
         (scatter ? (
           <Scatter
+            xy={xy}
             rows={rows}
             selected={selected}
             onSelect={brush}

@@ -20,7 +20,7 @@ export const steps = {
   lisa: 'Moran / LISA 集聚检验',
   correlation: 'Pearson / Spearman 相关探索',
   eventMatch: '事件表按编码挂接',
-  rollup: '按批次键上卷去重',
+  rollup: '按事件键上卷去重',
   audit: '匹配质量与漏配偏态审计',
   scaleCompare: '全量与同源双尺度相关对照',
 } as const;

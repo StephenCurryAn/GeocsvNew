@@ -47,7 +47,7 @@ export function DynamicMatrix({
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(u);
   }
-  const decimals = rows.length >= 1000 ? 5 : 2;
+  const decimals = 2;
   const unit = (key: string) => fieldInfo(key, fields)[1];
   const values = [...cells.values()].map((items) => groupValue(items, rows, plan.metric, plan.stat));
   const max = Math.max(...values.filter(Number.isFinite).map(Math.abs), 0.000001);
@@ -70,7 +70,7 @@ export function DynamicMatrix({
                     : fieldInfo(plan.metric, fields).filter(Boolean).join(' · ')}
               </th>
               {x.ids.map((j) => (
-                <th title={x.range(j, 16)} key={j}>
+                <th title={[x.range(j, 16), unit(plan.col)].filter(Boolean).join(' · ')} key={j}>
                   {x.range(j, decimals)} {unit(plan.col)}
                 </th>
               ))}
@@ -79,7 +79,7 @@ export function DynamicMatrix({
           <tbody>
             {y.ids.map((i) => (
               <tr key={i}>
-                <th title={y.range(i, 16)}>
+                <th title={[y.range(i, 16), unit(plan.row)].filter(Boolean).join(' · ')}>
                   {y.range(i, decimals)} {unit(plan.row)}
                 </th>
                 {x.ids.map((j) => {

@@ -29,7 +29,7 @@ const stepNames = {
   lisa: 'Moran / LISA 集聚检验',
   correlation: 'Pearson / Spearman 相关探索',
   eventMatch: '县镇村名称规范化与批次匹配',
-  rollup: '按批次键上卷去重',
+  rollup: '按事件键上卷去重',
   audit: '匹配质量与漏配偏态审计',
   scaleCompare: '全量与同源双尺度相关对照',
 } as const;
@@ -71,6 +71,8 @@ function makePlan(
   const steps = new Set<Step>(
     domain === 'chicago' ? requested.filter((x) => x === 'correlation') : requested,
   );
+  if (steps.has('rollup') || steps.has('scaleCompare')) steps.add('eventMatch');
+  if (steps.has('scaleCompare')) steps.add('rollup');
   if (steps.has('eventMatch')) {
     steps.delete('count');
     steps.delete('rate');

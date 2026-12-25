@@ -140,11 +140,11 @@ export function Guide({
       const automatic = mappings(next);
       const keep = { ...mapping };
       const keys: Partial<Record<Role, (keyof Mapping)[]>> = {
-        areas: ['code', 'name'],
+        areas: ['code', 'name', 'scaleMetric'],
         points: ['x', 'y', 'pointId', 'category'],
         population: ['popCode', 'population'],
         eventTable: ['eventId', 'eventCode', 'parentCode'],
-        parentAreas: ['parentUnitCode', 'parentUnitName'],
+        parentAreas: ['parentUnitCode', 'parentUnitName', 'parentMetric'],
       };
       for (const k of keys[role] ?? []) keep[k] = automatic[k];
       setMapping(keep);
@@ -301,9 +301,11 @@ export function Guide({
         {plan && (
           <>
             <div className="guide-title">
+              <label htmlFor="guide-plan-title">方案标题</label>
               <input
+                id="guide-plan-title"
                 readOnly={plan.domain !== 'custom'}
-                aria-label="研究名称"
+                aria-label="方案标题"
                 value={plan.title}
                 onChange={(e) => setPlan({ ...plan, title: e.target.value })}
               />
@@ -411,6 +413,12 @@ export function Guide({
                   {field('eventTable', 'parentCode', '上级编码列')}
                   {field('parentAreas', 'parentUnitCode', '上级区域编码')}
                   {field('parentAreas', 'parentUnitName', '上级区域名称', true)}
+                  {plan.steps.some((s) => s.id === 'scaleCompare' && s.enabled) && (
+                    <>
+                      {field('areas', 'scaleMetric', '子级数值对照指标')}
+                      {field('parentAreas', 'parentMetric', '上级数值对照指标')}
+                    </>
+                  )}
                   {field('population', 'popCode', '人口表编码')}
                   {field('population', 'population', '人口数')}
                   {files.firstGrid && (

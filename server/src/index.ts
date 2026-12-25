@@ -40,6 +40,8 @@ app.use(cors());
 // express.json()，解析 JSON 请求体，当客户端发送 POST 请求并携带 JSON 数据（例如 {"name": "test"}）时，
 // Express 默认是读不懂的，这行代码会自动把请求体里的 JSON 字符串转换成 JavaScript 对象，
 // 并挂载到 req.body 上，方便后续代码直接使用
+// Full selection snapshots may contain two 9,343-unit branches.
+app.use('/api/research/evidence/:run/findings', express.json({ limit: '4mb' }));
 app.use(express.json()); 
 
 

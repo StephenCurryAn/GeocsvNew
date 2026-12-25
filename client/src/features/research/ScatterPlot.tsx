@@ -7,20 +7,22 @@ type Point = { x: number; y: number };
 const fmt = (n: number | null) => (n === null ? '—' : n.toFixed(3));
 const tick = (n: number) => new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 3 }).format(n);
 export function Scatter({
+  xy,
   rows,
   fields,
   selected,
   onSelect,
   onBranch,
 }: {
+  xy?: string[];
   rows: Unit[];
   fields: ScatterField[];
   selected: string[];
   onSelect: (ids: string[]) => void;
   onBranch: (ids: string[]) => void;
 }) {
-  const [xKey, setX] = useState(''),
-    [yKey, setY] = useState('');
+  const [xKey, setX] = useState(xy?.[0] ?? ''),
+    [yKey, setY] = useState(xy?.[1] ?? '');
   const [central, setCentral] = useState(false);
   const [size, setSize] = useState({ width: 500, height: 180 });
   const [brush, setBrush] = useState<{ start: Point; end: Point } | null>(null);

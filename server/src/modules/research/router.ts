@@ -1,3 +1,7 @@
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { sceneRouter } from './scenes';
+import { geometryHandler } from './geometry';
 import { createMoranStudy } from './moranStudy';
 import { evidenceRouter } from './evidenceRouter';
 import { createFlowRouter } from './flowRouter';
@@ -33,11 +37,13 @@ export function createResearchRouter(pool: Pool) {
       throw error;
     }));
   router.use(evidenceRouter(pool, init));
+  router.use(sceneRouter(pool, init));
   router.use(catalogRouter(pool, init));
   router.use(createFlowRouter(pool, init));
   router.use(createRegionsRouter(pool, init));
   router.use(createMoranStudy(pool, init));
-  const latest = async (runId?: string) => {
+  router.get('/research/geometry/:key', researchLocalAccess, geometryHandler(pool));
+  const latest = async (runId?: string, excludeGeometry = false) => {
     await init();
     const client = await pool.connect();
     try {
@@ -71,16 +77,19 @@ export function createResearchRouter(pool: Pool) {
     if (run.status === 'succeeded') {
       const rows = await pool.query(
         'SELECT metrics' +
-          (run.binding?.reference
-            ? ', (select display from geocsv_reference_pack p where p.digest=$2 and p.code=unit_code) AS geometry'
-            : run.binding
-              ? ', ST_AsGeoJSON(geom,7)::json AS geometry'
-              : '') +
+          (excludeGeometry
+            ? ''
+            : run.binding?.reference
+              ? ', (select display from geocsv_reference_pack p where p.digest=$2 and p.code=unit_code) AS geometry'
+              : run.binding
+                ? ', ST_AsGeoJSON(geom,7)::json AS geometry'
+                : '') +
           ' FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
-        run.binding?.reference ? [run.id, run.binding.reference] : [run.id],
+        !excludeGeometry && run.binding?.reference ? [run.id, run.binding.reference] : [run.id],
       );
       result.rows = rows.rows.map((r) => r.metrics);
-      if (run.binding)
+      if (run.binding && excludeGeometry) result.geometryKey = run.binding.reference || run.id;
+      if (run.binding && !excludeGeometry)
         result.features = rows.rows.map((r) => ({
           type: 'Feature',
           geometry: r.geometry,
@@ -198,9 +207,16 @@ export function createResearchRouter(pool: Pool) {
         res.status(400).json({ error: '无效的运行编号' });
         return;
       }
-      const result = await latest(id);
+      const result = await latest(id, _req.query.excludeGeometry === '1');
       if (id && result.status === 'idle') {
         res.status(404).json({ error: '未找到该运行' });
+        return;
+      }
+      if (_req.query.excludeGeometry === '1' && _req.acceptsEncodings('gzip') && 'rows' in result) {
+        res
+          .type('json')
+          .set({ 'Cache-Control': 'private, no-store', Vary: 'Accept-Encoding', 'Content-Encoding': 'gzip' })
+          .send(await promisify(gzip)(JSON.stringify(result), { level: 1 }));
         return;
       }
       res.json(result);

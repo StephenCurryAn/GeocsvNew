@@ -319,3 +319,9 @@
 .guide-content .guide-chain {
   gap: 5px;
 }
+
+.guide-title > label {
+  color: var(--secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { categoryComparison } from './categoryCompare';
 import type { Map as GLMap } from 'maplibre-gl';
 import { ScanLine } from 'lucide-react';
 import {
@@ -29,6 +30,10 @@ import {
 export function BranchCompare({
   schema,
   pairIds,
+  onPairChange,
+  sharedMaps,
+  initialCategory,
+  onCategoryChange,
   g,
   outputs,
   pack,
@@ -41,6 +46,10 @@ export function BranchCompare({
 }: {
   schema?: DataField[];
   pairIds?: string[];
+  onPairChange?: (ids: string[]) => void;
+  sharedMaps?: Set<GLMap>;
+  initialCategory?: string;
+  onCategoryChange?: (category: string) => void;
   g: Graph;
   outputs: Outputs;
   pack: Pack;
@@ -67,11 +76,22 @@ export function BranchCompare({
     [chosenB, setB] = useState<string>();
   const a = chosenA ?? defaults[0],
     b = chosenB ?? defaults[1];
+  const [category, chooseCategory] = useState(initialCategory ?? '');
+  useEffect(() => {
+    if (a && b) onPairChange?.([a, b]);
+  }, [a, b, onPairChange]);
   const [solid, change] = useState(view.solid),
-    [maps] = useState(() => new Set<GLMap>());
+    [localMaps] = useState(() => new Set<GLMap>());
+  const maps = sharedMaps ?? localMaps;
   const [groupOnly, highlight] = useState(false);
   const left = ps.find((p) => p.id === a),
     right = ps.find((p) => p.id === b);
+  const alignment =
+    left && right ? categoryComparison([left, right], schema ?? [], outputs, pack.rows) : undefined;
+  const categoryKey = category && alignment?.keys.includes(category) ? category : alignment?.keys[0];
+  useEffect(() => {
+    onCategoryChange?.(categoryKey ?? '');
+  }, [categoryKey, onCategoryChange]);
   if (!left || !right)
     return (
       <div className="wf-empty">
@@ -79,10 +99,11 @@ export function BranchCompare({
         <button onClick={back}>返回画布，复制一条透视分支</button>
       </div>
     );
-  const both = [left, right],
-    pair = both.map((p) => getCell(outputs[p.id], focus.code));
+  const both: [Branch, Branch] = [left, right];
+  const aligned = categoryKey ? alignment?.select(categoryKey) : undefined;
+  const pair = aligned?.cells ?? both.map((p) => getCell(outputs[p.id], focus.code));
   const [l, r] = pair;
-  const delta = compare(l, r);
+  const delta = aligned?.delta ?? compare(l, r);
   const similar =
     left.params.metric === right.params.metric &&
     summaryUnit(left.params.stat, '') === summaryUnit(right.params.stat, '');
@@ -104,6 +125,22 @@ export function BranchCompare({
   return (
     <section className="wf-compare">
       <div className="wf-compare-top">
+        {alignment && alignment.keys.length > 0 && (
+          <label>
+            对齐分类{' '}
+            <select
+              aria-label="对齐分类"
+              value={categoryKey}
+              onChange={(e) => chooseCategory(e.target.value)}
+            >
+              {alignment.keys.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           aria-pressed={groupOnly}
           className={groupOnly ? 'active' : ''}
@@ -148,7 +185,7 @@ export function BranchCompare({
           const flagged = g.nodes.some(
             (n) => n.kind === 'diagnosis' && n.parent === p.id && outputs[n.id]?.flags?.includes(c?.id || ''),
           );
-          const ids = new Set(c?.codes || ['']);
+          const ids = new Set(c?.codes.length ? c.codes : ['']);
           const domain = new Set(out?.cells?.flatMap((x) => x.codes));
           const model = { ...view, solid, units: true, period: undefined, color: metric, network: false };
           const { colors, cuts } = scale(pack.rows, model);
@@ -214,10 +251,10 @@ export function BranchCompare({
                     <b>{c ? signed(c.value, metric, schema, p.params.stat) : '未入样'}</b>{' '}
                     {c && summaryUnit(p.params.stat, fieldInfo(metric, schema)[1])}{' '}
                     <small>
-                      {c && topic && topic.clusters[focus.code] + ' · '}
+                      {c && topic && (aligned ? categoryKey : topic.clusters[focus.code]) + ' · '}
                       {c ? '组内 n = ' + c.codes.length : '此编码已被筛除'}
                     </small>
-                    {flagged && <em>小样本</em>}
+                    {flagged && !aligned && <em>小样本</em>}
                   </div>
                   <div className="wf-map">
                     <StudioMap
@@ -228,8 +265,8 @@ export function BranchCompare({
                       pack={pack}
                       view={model}
                       focus={focus}
-                      group={!topic && c && ids.size < domain.size ? ids : undefined}
-                      selected={groupOnly ? ids : domain.size ? domain : new Set([''])}
+                      group={c && (aligned || !topic) && ids.size < domain.size ? ids : undefined}
+                      selected={groupOnly || aligned ? ids : domain.size ? domain : new Set([''])}
                       onPick={pick}
                       onBrush={(codes) => {
                         if (codes.length) setFocus(codes[0]);
@@ -273,7 +310,7 @@ export function BranchCompare({
       </div>
       <footer>
         <div>
-          <strong>{focus.name} · 所在组统计值差</strong>
+          <strong>{aligned ? categoryKey + ' · 分类统计值差' : focus.name + ' · 所在组统计值差'}</strong>
           <b>
             {!ready
               ? '等待执行'
