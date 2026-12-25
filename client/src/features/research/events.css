@@ -73,11 +73,9 @@
 .pr-panel .ev-open {
   display: block;
   width: 100%;
-  padding: 9px 6px;
-  margin-bottom: 10px;
-  background: var(--pale);
+  padding: 4px 0;
+  text-align: left;
   font-weight: 500;
-  border-radius: 5px;
 }
 
 .ev-key {

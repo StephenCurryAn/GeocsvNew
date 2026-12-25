@@ -186,9 +186,9 @@
   color: var(--rubric);
 }
 .scene19 .sc-stage {
-  background: var(--surface);
-  padding: 10px;
-  gap: 8px;
+  background: var(--border);
+  padding: 0;
+  gap: 1px;
 }
 .scene19 .sc-pane + .sc-pane {
   border: 0;
@@ -197,19 +197,19 @@
   container-type: inline-size;
 }
 .scene19 .sc-pane .rs-tools {
-  right: 34px;
+  right: 12px;
 }
 .scene19 .sc-pane .rs-credit {
-  right: 166px;
-  bottom: 26px;
+  right: 0;
+  bottom: 0;
   background: var(--glass);
   font-size: 9px;
   padding: 1px 5px;
-  max-width: calc(100% - 201px);
+  max-width: 100%;
 }
 .scene19 .sc-key,
 .scene19 .sc-side-title {
-  left: 38px;
+  left: 14px;
   background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--ink) 48%, var(--panel));
   border-radius: 0;
@@ -218,15 +218,15 @@
   font-size: 12px;
 }
 .scene19 .sc-side-title {
-  top: 38px;
+  top: 14px;
   padding: 7px 14px;
   letter-spacing: 0.04em;
   font-weight: 550;
   border-left: 3px solid var(--rubric);
 }
 .scene19 .sc-key {
-  max-width: calc(100% - 190px);
-  bottom: 49px;
+  max-width: calc(100% - 146px);
+  bottom: 22px;
   padding: 10px 13px;
   font-size: 11px;
 }
@@ -289,17 +289,12 @@
 }
 @container (width < 470px) {
   .scene19 .sc-key {
-    bottom: 92px;
-    max-width: calc(100% - 76px);
+    bottom: 76px;
+    max-width: calc(100% - 28px);
     padding: 6px;
   }
   .scene19 .sc-pane .rs-tools {
     display: none;
-  }
-  .scene19 .sc-pane .rs-credit {
-    right: auto;
-    left: 25px;
-    max-width: calc(100% - 166px);
   }
 }
 @media (max-width: 760px) {
@@ -349,8 +344,8 @@
 }
 @container (width < 330px) {
   .scene19 .sc-key {
-    max-width: calc(100% - 56px);
-    left: 28px;
+    max-width: calc(100% - 20px);
+    left: 10px;
   }
   .scene19 .sc-key .key-fixed {
     grid-template-columns: repeat(3, minmax(20px, 1fr));
@@ -400,7 +395,7 @@
 @container (width < 540px) {
   .scene19 .sc-key:has(.key-scale) {
     bottom: 85px;
-    max-width: calc(100% - 76px);
+    max-width: calc(100% - 28px);
   }
   .scene19 .sc-key .key-scale {
     width: clamp(202px, 67cqw, 294px);

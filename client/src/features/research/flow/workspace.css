@@ -58,7 +58,31 @@
   border-radius: 5px;
   white-space: nowrap;
 }
-.desk [aria-pressed='true'] {
+.desk-tools nav {
+  height: 100%;
+}
+.desk-tools button[aria-pressed],
+.desk-side > nav button {
+  height: 100%;
+  position: relative;
+}
+.desk-tools button[aria-pressed='true'],
+.desk-side > nav button[aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 600;
+  background: transparent;
+}
+.desk-tools button[aria-pressed='true']::after,
+.desk-side > nav button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  background: currentColor;
+}
+.desk [aria-pressed='true']:where(:not(.rg-matrix button)) {
   background: var(--pale);
   color: var(--accent);
   font-weight: 600;
@@ -197,8 +221,7 @@
   display: block;
   margin-top: 8px;
   color: var(--accent);
-  background: var(--tint);
-  padding: 4px 7px;
+  padding: 4px 0;
   text-align: left;
   font-size: 12px;
   border-radius: 4px;
@@ -208,28 +231,31 @@
   padding: 8px 14px 16px;
 }
 .desk .desk-chip {
-  font-size: 12px;
-  color: var(--secondary);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
   display: block;
-  border-radius: 14px;
-  margin: 5px 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
   max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+  padding: 5px 0;
+  color: var(--secondary);
 }
-.desk .desk-chip:hover {
-  border-color: var(--accent);
+.desk .desk-chip::after {
+  content: '↗';
+  margin-left: 6px;
+  color: var(--muted);
+}
+.desk .desk-chip:hover,
+.desk .desk-cite:hover {
   color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
 }
 .desk-compose > div {
-  border: 1px solid var(--border);
-  background: var(--inset);
-  padding: 9px;
-  margin-top: 12px;
-  border-radius: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 10px;
 }
 .desk-compose > div:focus-within {
   border-color: var(--accent);
@@ -314,16 +340,91 @@
   border-left: none;
 }
 .desk .wf-sides {
-  min-height: 285px;
-  gap: 10px;
+  min-height: 300px;
+  gap: 1px;
+  background: var(--border);
 }
 .desk .wf-compare {
-  padding: 8px;
-  gap: 6px;
+  padding: 0;
+  gap: 0;
+  background: var(--panel);
+}
+.desk .wf-compare-top {
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.desk .wf-compare :is(.wf-side, footer) {
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+}
+.desk .wf-compare :is(.wf-side-head, .wf-compare-top) select {
+  border: 0;
+  background: transparent;
+  padding: 2px;
+  cursor: pointer;
+}
+.desk .wf-compare select:hover {
+  background: var(--hover);
+}
+.desk .wf-compare .wf-side-head b {
+  color: var(--branch);
+  font: 600 14px var(--mono);
+  padding: 2px 8px 2px 0;
+  border-right: 2px solid var(--branch);
+  border-radius: 0;
+  background: none;
 }
 .desk .wf-compare footer {
+  padding: 2px 0;
   min-height: 60px;
 }
+.desk .wf-compare footer b {
+  font-size: 15px;
+}
+.desk .wf-compare footer .wf-members {
+  margin-top: 2px;
+  gap: 0 9px;
+}
+.desk .wf-compare footer .wf-members button {
+  padding: 3px 0;
+  background: none;
+  color: var(--accent);
+}
+.desk .wf-compare footer .wf-members button:hover {
+  text-decoration: underline;
+}
+.desk .wf-compare .wf-side-head button {
+  padding: 3px 4px;
+}
+.desk .wf-compare .wf-side p {
+  margin: 0;
+  padding-inline: 14px;
+}
+.desk .wf-compare .wf-scale {
+  border-radius: 0;
+  border: none;
+  top: 8px;
+  left: 8px;
+}
+.desk .wf-compare .wf-map {
+  container-type: size;
+}
+@container (height < 272px) {
+  #root .research .wf-map .rs-tools {
+    top: 8px;
+    right: 8px;
+    transform: none;
+    display: flex;
+    flex-direction: row;
+  }
+  #root .research .wf-map .rs-tools button {
+    height: 25px;
+    width: 25px;
+    padding: 3px;
+  }
+}
+
 .desk .wf-compare footer > div {
   padding: 7px 12px;
 }
@@ -341,7 +442,7 @@
   min-height: 155px;
 }
 .desk .wf-side {
-  border-radius: 7px;
+  --branch: var(--accent);
 }
 .desk .wf-scale {
   font-size: 10px;
@@ -425,7 +526,7 @@
   }
 }
 .desk .wf-side.wf-b {
-  --branch: #13979d;
+  --branch: var(--rubric);
 }
 .desk .wf-primary,
 .desk .rs-primary {
@@ -517,7 +618,7 @@
     display: none;
   }
   .desk .wf-compare .wf-sides {
-    min-height: 235px;
+    min-height: 260px;
   }
   .desk .wf-compare footer {
     min-height: 52px;

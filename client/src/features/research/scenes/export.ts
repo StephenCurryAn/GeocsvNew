@@ -3,7 +3,7 @@ import { WebMercatorViewport } from '@deck.gl/core';
 import { elevationModel } from '../height';
 import type { Content, Plate } from './analysis';
 import type { Story } from './model';
-import { drawFrame, frameFont, selectLabels, type Rect } from './cartography';
+import { drawFrame, frameFont, hasGraticule, selectLabels, type Rect } from './cartography';
 
 function download(blob: Blob, name: string) {
   const a = document.createElement('a');
@@ -59,8 +59,9 @@ export function exportLabels(ctx: CanvasRenderingContext2D, map: GLMap, p: Plate
   ctx.save();
   ctx.scale(scale, scale);
   const labels: Label[] = [];
-  const bounds = { x: 31, y: 31, w: w - 62, h: h - 62 };
-  const occupied: Rect[] = [{ x: w - 165, y: h - 82, w: 138, h: 58 }];
+  const inset = hasGraticule(map.getPitch()) ? 31 : 5;
+  const bounds = { x: inset, y: inset, w: w - 2 * inset, h: h - 2 * inset };
+  const occupied: Rect[] = [{ x: w - inset - 134, y: h - inset - 52, w: 134, h: 52 }];
   ctx.font = 'italic 17px ' + serif;
   for (const water of waters) {
     const raw = map.project(water.name === 'Lake Michigan' && p.s.view.solid ? [-87.51, 41.94] : water.at),
@@ -106,10 +107,10 @@ export function exportLabels(ctx: CanvasRenderingContext2D, map: GLMap, p: Plate
     if (
       !Number.isFinite(pt.x) ||
       !Number.isFinite(pt.y) ||
-      pt.x < 30 ||
-      pt.x > w - 30 ||
-      pt.y < 30 ||
-      pt.y > h - 30
+      pt.x < inset ||
+      pt.x > w - inset ||
+      pt.y < inset ||
+      pt.y > h - inset
     )
       continue;
     const text = /^[A-Z ]+$/.test(u.name)

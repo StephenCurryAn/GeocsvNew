@@ -106,51 +106,51 @@ export function Matrix({
     );
   }
   return (
-    <div
-      className="rs-matrix"
-      style={{ gridTemplateColumns: 'minmax(108px,1.15fr) repeat(' + x.ids.length + ', minmax(84px,1fr))' }}
-    >
-      <div className="rs-corner">{fields[plan.metric][1]} · n 街镇数</div>
-      {x.ids.map((i) => dim(i, x, plan.col))}
-      {y.ids.flatMap((i) => [
-        dim(i, y, plan.row),
-        ...x.ids.map((j) => {
-          const key = i + '-' + j,
-            cell = cells.get(key);
-          if (!cell)
-            return (
-              <span className="empty" key={key}>
-                —
-              </span>
-            );
-          const ratio = Math.abs(cell.value) / max;
-          return (
-            <button
-              key={key}
-              className={selected === key ? 'active' : ''}
-              style={{
-                background:
-                  cell.value === 0
-                    ? 'var(--inset)'
-                    : 'color-mix(in srgb,' +
-                      (cell.value < 0 ? '#ed8735' : 'var(--deep)') +
-                      ' ' +
-                      (12 + ratio * 88) +
-                      '%, var(--panel))',
-                color: ratio > 0.58 ? 'white' : 'var(--ink)',
-              }}
-              onClick={() => pick(cell.list[0])}
-              title={cell.list
-                .slice(0, 6)
-                .map((u) => u.name)
-                .join('、')}
-            >
-              <b>{signed(cell.value, plan.metric)}</b> <small>n={cell.list.length}</small>
-              {cell.list.length === 1 && <i />}
-            </button>
-          );
-        }),
-      ])}
+    <div className="rs-matrix rg-matrix">
+      <table aria-label="交叉透视">
+        <thead>
+          <tr>
+            <th>{fields[plan.metric][1]} · n 街镇数</th>
+            {x.ids.map((j) => (
+              <th scope="col" key={j}>
+                {dim(j, x, plan.col)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {y.ids.map((i) => (
+            <tr key={i}>
+              <th scope="row">{dim(i, y, plan.row)}</th>
+              {x.ids.map((j) => {
+                const key = i + '-' + j,
+                  cell = cells.get(key);
+                if (!cell) return <td key={key}>—</td>;
+                const tone = cell.value < 0 ? 'var(--rubric)' : 'var(--accent)';
+                return (
+                  <td key={key}>
+                    <button
+                      className={selected === key ? 'active' : ''}
+                      aria-pressed={selected === key}
+                      style={{
+                        background: `color-mix(in srgb, ${tone} ${(19 * Math.abs(cell.value)) / max}%, var(--panel))`,
+                      }}
+                      onClick={() => pick(cell.list[0])}
+                      title={cell.list
+                        .slice(0, 6)
+                        .map((u) => u.name)
+                        .join('、')}
+                    >
+                      <b>{signed(cell.value, plan.metric)}</b> <small>n={cell.list.length}</small>
+                      {cell.list.length === 1 && <i />}
+                    </button>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

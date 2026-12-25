@@ -358,7 +358,7 @@
   isolation: isolate;
 }
 .rs-map + .rs-map {
-  border-left: 2px solid var(--panel);
+  border-left: 1px solid var(--border);
 }
 .rs-gl,
 .rs-brush {
@@ -597,58 +597,92 @@
 .rs-plan .ant-select-selector {
   min-height: 24px;
 }
-.rs-matrix {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
+/* Both the project pivot and the original morphology pivot use the same table. */
+.rs-bottom .rg-matrix table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  border-block: 1.5px solid var(--ink);
   text-align: center;
-  flex: 1;
-  height: calc(100% - 37px);
-  min-height: 135px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.rs-range,
-.rs-corner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  flex-direction: column;
+.rs-bottom .rg-matrix th {
+  position: static;
+  background: transparent;
+  padding: 6px 9px;
   white-space: nowrap;
-  line-height: 1.13;
+  color: var(--secondary);
+}
+.rs-bottom .rg-matrix th:first-child {
+  text-align: left;
+}
+.rs-bottom .rg-matrix thead th {
+  border-bottom: 1px solid var(--ink);
+  color: var(--ink);
+}
+.rs-bottom .rg-matrix tbody th,
+.rs-bottom .rg-matrix td {
+  border-bottom: 0;
+}
+.rs-bottom .rg-matrix tbody tr + tr {
+  border-top: 1px solid color-mix(in srgb, var(--border) 52%, transparent);
+}
+.rs-bottom .rg-matrix tr:hover {
+  background: transparent;
+  cursor: auto;
+}
+.rs-bottom .rg-matrix td {
+  padding: 0;
+  color: var(--muted);
+}
+.rs-bottom .rg-matrix td button {
+  position: relative;
+  width: 100%;
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  text-align: right;
+  color: var(--ink);
+  gap: 8px;
+  padding: 0 10px;
+  border: 0;
+}
+.rs-bottom .rg-matrix td button:is(:hover, :focus-visible) {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.rs-bottom .rg-matrix td button[aria-pressed='true'] {
+  box-shadow: inset 3px 0 var(--rubric);
+}
+.rs-bottom .rg-matrix td button[aria-pressed='true'] b {
+  font-weight: 700;
+}
+.rs-bottom .rg-matrix td small {
   color: var(--secondary);
   font-size: 11px;
 }
-.rs-range small,
-.rs-corner {
-  font-size: 10px;
+.rs-bottom .rg-matrix > small {
+  display: block;
+  margin: 0 0 6px;
 }
-.rs-matrix button,
-.rs-matrix .empty {
+.rs-range {
   display: flex;
-  align-items: center;
+  gap: 6px;
+  align-items: baseline;
   justify-content: center;
-  border-radius: 3px;
-  min-height: 25px;
-  position: relative;
-  gap: 10px;
 }
-.rs-matrix .empty {
-  background: var(--inset);
-  color: var(--muted);
+th:first-child .rs-range {
+  justify-content: flex-start;
 }
-.rs-matrix button.active,
-.rs-matrix button:hover {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-  box-shadow: inset 0 0 0 1.5px var(--panel);
-}
-.rs-matrix button b {
-  font-size: 14px;
-}
-.rs-matrix button small {
-  font-size: 11px;
-  color: inherit;
-  opacity: 0.87;
+@media (max-height: 860px) {
+  .rs-bottom .rg-matrix td button {
+    min-height: 28px;
+  }
+  .rs-bottom .rg-matrix th {
+    padding-block: 4px;
+  }
 }
 .rs-matrix i {
   position: absolute;

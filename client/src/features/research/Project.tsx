@@ -36,6 +36,7 @@ function projectFields(b?: Binding): DataField[] {
     : metrics.map((key) => ({ key, label: builtins[key][0], unit: builtins[key][1], type: 'number' }));
 }
 export function Project({
+  mappedField,
   id,
   binding,
   count,
@@ -44,6 +45,7 @@ export function Project({
   onColor,
 }: {
   id: string;
+  mappedField?: string;
   binding?: Binding;
   count: number;
   close: () => void;
@@ -223,7 +225,10 @@ export function Project({
               const o = field.origin;
               return (
                 <details key={field.key}>
-                  <summary>
+                  <summary
+                    aria-current={field.key === mappedField ? 'true' : undefined}
+                    title={field.key === mappedField ? '当前地图着色指标' : undefined}
+                  >
                     {field.label}
                     <small>{field.unit || (field.type === 'number' ? '数值' : '分类')}</small>
                   </summary>

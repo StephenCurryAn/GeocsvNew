@@ -766,6 +766,7 @@ export default function Workflow({
       {tab === 'map' ? (
         data ? (
           <Project
+            mappedField={preview ? preview.field : (topicField?.key ?? view.color)}
             id={runId}
             count={pack.rows.length}
             binding={binding}

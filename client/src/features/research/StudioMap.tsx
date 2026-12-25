@@ -1,7 +1,7 @@
 import { elevationModel } from './height';
 import { loadBasemap } from '../map/basemaps';
 import { useEffect, useRef, useState } from 'react';
-import { Map as GLMap, Marker, ScaleControl, type StyleSpecification } from 'maplibre-gl';
+import { Map as GLMap, Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapLibreOverlay } from '@deck.gl/maplibre';
 import {
@@ -12,10 +12,10 @@ import {
   type Color,
 } from '@deck.gl/core';
 import { GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { Frame, Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
+import { Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
 import { scale, fieldInfo, signed, type DataField, type Pack, type View, type Unit } from './pivot';
 import './label.css';
-import { drawFrame } from './scenes/cartography';
+import { drawFurniture } from './scenes/cartography';
 
 import { lisaColors } from './regions/lisaColors';
 import type { Topic } from './regions/MoranStudy';
@@ -403,12 +403,10 @@ export function StudioMap(props: MapProps) {
   const [error, setError] = useState('');
   const [brush, setBrush] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; u: Unit }>();
-  const [ornaments, toggleFrame] = useState(false);
-  const framed = !!props.presenting || ornaments;
-  const frame = useRef<HTMLCanvasElement>(null);
+  const furniture = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const m = active.current?.map,
-      el = frame.current;
+      el = furniture.current;
     if (!live || !m || !el) return;
     let pending = 0;
     const paint = () => {
@@ -417,17 +415,21 @@ export function StudioMap(props: MapProps) {
         height = el.clientHeight,
         ratio = window.devicePixelRatio || 1;
       if (!width || !height) return;
-      el.width = Math.round(width * ratio);
-      el.height = Math.round(height * ratio);
+      if (el.width !== Math.round(width * ratio)) el.width = Math.round(width * ratio);
+      if (el.height !== Math.round(height * ratio)) el.height = Math.round(height * ratio);
       const ctx = el.getContext('2d');
       if (!ctx) return;
-      ctx.scale(ratio, ratio);
-      drawFrame(ctx, m, props.dark);
+      // Only the lower-right corner needs a backing store, even on a HiDPI double map.
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const host = m.getContainer();
+      ctx.translate(width - host.clientWidth, height - host.clientHeight);
+      drawFurniture(ctx, m, props.dark, 1, 0, 23);
     };
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(paint);
     };
-    m.on('moveend', schedule);
+    m.on('move', schedule);
     m.on('resize', schedule);
     m.on('idle', schedule);
     document.fonts.addEventListener('loadingdone', schedule);
@@ -435,10 +437,10 @@ export function StudioMap(props: MapProps) {
     schedule();
     return () => {
       cancelAnimationFrame(pending);
-      m.off('moveend', schedule).off('resize', schedule).off('idle', schedule);
+      m.off('move', schedule).off('resize', schedule).off('idle', schedule);
       document.fonts.removeEventListener('loadingdone', schedule);
     };
-  }, [live, props.dark, framed]);
+  }, [live, props.dark, props.thumbnail]);
   const [box, setBox] = useState<{ x: number; y: number; a: number; b: number }>();
   useEffect(() => {
     const prev = state.current;
@@ -604,7 +606,6 @@ export function StudioMap(props: MapProps) {
         : (p.camera ?? camera(map, p.view.solid, p.pack.bounds)),
     );
     p.maps.add(map);
-    if (!p.presenting) map.addControl(new ScaleControl({ maxWidth: 93, unit: 'metric' }), 'bottom-right');
     const lighting = new LightingEffect({
       ambient: new AmbientLight({ intensity: 0.64 }),
       primary: new DirectionalLight({ intensity: 0.86, direction: [-1, -2, -3] }),
@@ -721,14 +722,9 @@ export function StudioMap(props: MapProps) {
             x + radius > el.clientWidth - (latest.presenting ? 72 : 50) &&
             Math.abs(y - el.clientHeight / 2) < 94
           ) &&
-          (!frame.current ||
-            (x > radius + 25 &&
-              x < el.clientWidth - radius - 25 &&
-              y > 44 &&
-              y < el.clientHeight - 46 &&
-              !(y > el.clientHeight - 156 && x < 415) &&
-              !(y > el.clientHeight - 88 && x > el.clientWidth - 175) &&
-              !(y < 94 && x < 200))) &&
+          !(latest.presenting && y > el.clientHeight - 156 && x < 415) &&
+          !(y > el.clientHeight - 80 && x > el.clientWidth - 175) &&
+          !(latest.presenting && y < 94 && x < 200) &&
           x > radius &&
           x < el.clientWidth - radius &&
           y > 14 &&
@@ -864,9 +860,9 @@ export function StudioMap(props: MapProps) {
     if (c) c.map.easeTo({ ...camera(c.map, props.view.solid, props.pack.bounds), duration: 360 });
   }
   return (
-    <div className={'rs-map' + (framed ? ' atlas-bordered' : '') + (props.view.labels ? '' : ' no-labels')}>
+    <div className={'rs-map' + (props.view.labels ? '' : ' no-labels')}>
       <div ref={host} className="rs-gl" />
-      {framed && !props.thumbnail && <canvas className="atlas-frame" ref={frame} aria-hidden="true" />}
+      {!props.thumbnail && <canvas className="map-furniture" ref={furniture} aria-hidden="true" />}
       {props.view.baseMap && (
         <div className="rs-credit">{provider === 'local' ? localCredit : credit || localCredit}</div>
       )}
@@ -883,11 +879,6 @@ export function StudioMap(props: MapProps) {
         </div>
       )}
       <div className="rs-tools">
-        {!props.presenting && (
-          <button title="图廓与经纬刻度" aria-pressed={ornaments} onClick={() => toggleFrame(!ornaments)}>
-            <Frame />
-          </button>
-        )}
         <button title="指北" onClick={() => active.current?.map.resetNorth()}>
           <Compass />
         </button>

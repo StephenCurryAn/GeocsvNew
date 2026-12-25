@@ -79,9 +79,20 @@
   margin-top: 4px;
 }
 .pr-actions {
-  margin-bottom: 18px;
+  margin-bottom: 4px;
+  justify-content: flex-start;
+  gap: 20px;
 }
-.pr-actions button,
+.pr-panel .pr-actions button {
+  padding: 4px 0;
+}
+.pr-panel .pr-actions button:hover,
+.pr-panel .ev-open:hover,
+.pr-panel .pr-top button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
 .pr-chips button {
   padding: 6px 9px;
   background: var(--pale);
@@ -93,13 +104,35 @@
   margin: 16px 0 5px;
 }
 .pr-panel details {
-  border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 .pr-panel summary {
   cursor: pointer;
-  padding: 9px 0;
+  min-height: 30px;
+  padding: 4px 0;
+  justify-content: flex-start;
   line-height: 1.4;
+}
+.pr-panel section summary {
+  padding-inline: 8px;
+  margin-inline: -8px;
+}
+.pr-panel summary[aria-current='true'] {
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.pr-panel section summary:hover {
+  background: var(--hover);
+}
+.pr-panel section summary small {
+  font: 400 11px var(--mono);
+  color: var(--muted);
+}
+.pr-panel > details {
+  border-block: 1px solid var(--border);
+  padding: 4px 0;
+  margin-top: 12px;
 }
 .pr-panel summary:before {
   content: '›';

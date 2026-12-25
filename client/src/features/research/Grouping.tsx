@@ -186,23 +186,26 @@ export function Grouping({
           </select>
         </label>
       ))}
-      <select
-        aria-label="统计方式"
-        value={plan.stat}
-        onChange={(e) => set({ ...plan, stat: e.target.value as Plan['stat'] })}
-      >
-        {Object.entries(statLabels)
-          .filter(
-            ([k]) =>
-              !eventStats.includes(k) ||
-              fields.some((f) => f.key === plan.metric && f.origin?.prop === 'links'),
-          )
-          .map(([k, s]) => (
-            <option value={k} key={k}>
-              {s}
-            </option>
-          ))}
-      </select>
+      <label>
+        汇总
+        <select
+          aria-label="统计方式"
+          value={plan.stat}
+          onChange={(e) => set({ ...plan, stat: e.target.value as Plan['stat'] })}
+        >
+          {Object.entries(statLabels)
+            .filter(
+              ([k]) =>
+                !eventStats.includes(k) ||
+                fields.some((f) => f.key === plan.metric && f.origin?.prop === 'links'),
+            )
+            .map(([k, s]) => (
+              <option value={k} key={k}>
+                {s}
+              </option>
+            ))}
+        </select>
+      </label>
       <button
         disabled={groupSummary(plan, fields) === '按类别'}
         onClick={() => edit(plan)}

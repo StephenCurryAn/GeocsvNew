@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   coordinateLabel,
+  hasGraticule,
+  drawFrame,
   tickStep,
   edgeTicks,
   edgeAxis,
@@ -44,4 +46,38 @@ test('rotated edges select the changing coordinate and longitude wraps at the da
   const wrapped = { unproject: ([x]) => ({ lng: ((179 + x / 50 + 180) % 360) - 180, lat: 0 }) };
   const ticks = edgeTicks(wrapped, [0, 0], [100, 0], true, 4);
   assert.ok(ticks.some((t) => t.value > 180));
+});
+
+test('only a zero-pitch export draws geographic margins', () => {
+  assert.equal(hasGraticule(0), true);
+  assert.equal(hasGraticule(0.00001), false);
+  assert.equal(hasGraticule(0.5), false);
+  assert.equal(hasGraticule(47), false);
+  assert.equal(hasGraticule(NaN), false);
+  const draw = (pitch) => {
+    const rects = [],
+      labels = [];
+    const ctx = new Proxy(
+      {
+        strokeRect: (...args) => rects.push(args),
+        fillText: (...args) => labels.push(args[0]),
+        measureText: (s) => ({ width: s.length * 6 }),
+      },
+      { get: (o, k) => (k in o ? o[k] : () => {}) },
+    );
+    const map = {
+      getContainer: () => ({ clientWidth: 800, clientHeight: 600 }),
+      getPitch: () => pitch,
+      unproject: ([x, y]) => ({ lng: 118 + x / 400, lat: 36 + y / 400 }),
+      project: ([lng, lat]) => ({ x: (lng - 118) * 400, y: (lat - 36) * 400 }),
+    };
+    drawFrame(ctx, map, false);
+    return { rects, labels };
+  };
+  const flat = draw(0),
+    tilted = draw(47);
+  assert.ok(flat.labels.some((s) => s.includes('°')));
+  assert.ok(tilted.labels.every((s) => !s.includes('°')));
+  assert.ok(tilted.rects.some(([x, y, w, h]) => x === 0.5 && y === 0.5 && w === 799 && h === 599));
+  assert.ok(tilted.labels.includes('N'));
 });

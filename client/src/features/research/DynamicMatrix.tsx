@@ -59,7 +59,7 @@ export function DynamicMatrix({
       ) : !cells.size ? (
         <p>当前分组没有有效记录</p>
       ) : (
-        <table>
+        <table aria-label="交叉透视">
           <thead>
             <tr>
               <th>
@@ -70,7 +70,7 @@ export function DynamicMatrix({
                     : fieldInfo(plan.metric, fields).filter(Boolean).join(' · ')}
               </th>
               {x.ids.map((j) => (
-                <th title={[x.range(j, 16), unit(plan.col)].filter(Boolean).join(' · ')} key={j}>
+                <th scope="col" title={[x.range(j, 16), unit(plan.col)].filter(Boolean).join(' · ')} key={j}>
                   {x.range(j, decimals)} {unit(plan.col)}
                 </th>
               ))}
@@ -79,23 +79,25 @@ export function DynamicMatrix({
           <tbody>
             {y.ids.map((i) => (
               <tr key={i}>
-                <th title={[y.range(i, 16), unit(plan.row)].filter(Boolean).join(' · ')}>
+                <th scope="row" title={[y.range(i, 16), unit(plan.row)].filter(Boolean).join(' · ')}>
                   {y.range(i, decimals)} {unit(plan.row)}
                 </th>
                 {x.ids.map((j) => {
                   const items = cells.get(i + '-' + j) ?? [];
                   const val = groupValue(items, rows, plan.metric, plan.stat);
+                  const selected = items.some((u) => u.code === focus);
                   return (
                     <td key={j}>
                       {items.length ? (
                         <button
-                          className={items.some((u) => u.code === focus) ? 'chosen' : ''}
+                          className={selected ? 'chosen' : ''}
+                          aria-pressed={selected}
                           style={{
                             background:
                               'color-mix(in srgb,' +
                               (val < 0 ? 'var(--rubric)' : 'var(--accent)') +
                               ' ' +
-                              (7 + (Math.abs(val || 0) / max) * 27) +
+                              (Math.abs(val || 0) / max) * 19 +
                               '%,var(--panel))',
                           }}
                           onClick={() => onPick(items[0].code)}

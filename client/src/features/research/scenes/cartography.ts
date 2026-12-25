@@ -142,6 +142,11 @@ function niceLength(max: number) {
   const power = 10 ** Math.floor(Math.log10(max));
   return ([5, 2, 1, 0.5].find((n) => n * power <= max) ?? 0.5) * power;
 }
+export function hasGraticule(pitch: number) {
+  return Number.isFinite(pitch) && pitch === 0;
+}
+
+// Exported sheets use geographic ticks only for a plan view.
 export function drawFrame(ctx: CanvasRenderingContext2D, map: GLMap, dark: boolean, scale = 1): void {
   const el = map.getContainer(),
     w = el.clientWidth / scale,
@@ -150,18 +155,23 @@ export function drawFrame(ctx: CanvasRenderingContext2D, map: GLMap, dark: boole
   const paper = dark ? '#121a24' : '#f6f4ee',
     ink = dark ? '#eae6df' : '#283442',
     rule = dark ? '#718293' : '#847e72';
-  const margin = 24;
   ctx.save();
   ctx.scale(scale, scale);
+  ctx.strokeStyle = rule;
+  ctx.lineWidth = 0.8;
+  if (!hasGraticule(map.getPitch())) {
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    drawFurniture(ctx, map, dark, scale, 0);
+    ctx.restore();
+    return;
+  }
+  const margin = 24;
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, w, margin);
   ctx.fillRect(0, h - margin, w, margin);
   ctx.fillRect(0, margin, margin, h - 2 * margin);
   ctx.fillRect(w - margin, margin, margin, h - 2 * margin);
-  ctx.strokeStyle = rule;
-  ctx.lineWidth = 0.8;
   ctx.strokeRect(margin - 0.5, margin - 0.5, w - 2 * margin + 1, h - 2 * margin + 1);
-  ctx.strokeRect(2.5, 2.5, w - 5, h - 5);
   ctx.fillStyle = ink;
   ctx.font = '10px ' + frameFont(el, '--font-carto-mono', 'Consolas, monospace');
   ctx.textAlign = 'center';
@@ -208,10 +218,44 @@ export function drawFrame(ctx: CanvasRenderingContext2D, map: GLMap, dark: boole
       last = y + tw / 2;
     }
   }
+  drawFurniture(ctx, map, dark, scale, margin);
+  ctx.restore();
+}
+
+export function drawFurniture(
+  ctx: CanvasRenderingContext2D,
+  map: GLMap,
+  dark: boolean,
+  scale = 1,
+  margin = 0,
+  bottomInset = 0,
+) {
+  const el = map.getContainer(),
+    w = el.clientWidth / scale,
+    h = el.clientHeight / scale;
+  const paper = dark ? '#121a24' : '#f6f4ee',
+    ink = dark ? '#eae6df' : '#283442';
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 0.8;
+  ctx.font = '10px ' + frameFont(el, '--font-carto-mono', 'Consolas, monospace');
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = (text: string, x: number, y: number) => {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = paper;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = ink;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  };
   // Scale measured at the lower edge of the current view, including pitch.
-  if (w > 240 && h > 180) {
+  if (w > 240 && h > 150) {
     const x = w - margin - 115,
-      y = h - margin - 17;
+      y = h - margin - 17 - bottomInset;
     const start = map.unproject([x * scale, y * scale]),
       end = map.unproject([(x + 70) * scale, y * scale]);
     const meters = niceLength(distanceMeters(start, end));
@@ -225,25 +269,33 @@ export function drawFrame(ctx: CanvasRenderingContext2D, map: GLMap, dark: boole
       }
       const len = (lo + hi) / 2;
       ctx.fillStyle = paper;
-      ctx.fillRect(x - 6, y - 21, 88, 29);
+      ctx.fillRect(x - 1, y - 1, len + 2, 7);
       for (let k = 0; k < 4; k++) {
         ctx.fillStyle = k % 2 ? paper : ink;
         ctx.fillRect(x + (k * len) / 4, y, len / 4, 5);
       }
       ctx.strokeRect(x, y, len, 5);
-      ctx.fillStyle = ink;
-      ctx.fillText(meters >= 1000 ? meters / 1000 + ' km' : meters + ' m', x + len / 2, y - 8);
+      label(meters >= 1000 ? meters / 1000 + ' km' : meters + ' m', x + len / 2, y - 8);
     }
     const cx = w - margin - 16,
-      cy = h - margin - 23;
+      cy = h - margin - 23 - bottomInset;
     const center = map.unproject([cx * scale, cy * scale]);
     const north = map.project([center.lng, Math.min(85, center.lat + 0.002)]);
     const angle = Math.atan2(north.x / scale - cx, cy - north.y / scale);
     ctx.save();
-    ctx.fillStyle = paper;
-    ctx.fillRect(cx - 10, cy - 23, 20, 34);
     ctx.translate(cx, cy);
     ctx.rotate(angle);
+    ctx.strokeStyle = paper;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -11);
+    ctx.lineTo(4, 7);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-4, 7);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.lineWidth = 0.8;
     ctx.fillStyle = ink;
     ctx.beginPath();
     ctx.moveTo(0, -11);
@@ -261,8 +313,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, map: GLMap, dark: boole
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = ink;
-    ctx.fillText('N', cx, cy - 17);
+    label('N', cx, cy - 17);
   }
   ctx.restore();
 }

@@ -32,57 +32,39 @@ const shortcuts = [
 function Diagram({ i }: { i: number }) {
   return (
     <svg
-      width="63"
-      height="52"
-      viewBox="0 0 66 54"
+      width="23"
+      height="23"
+      viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.1"
+      strokeWidth="1.15"
+      strokeLinejoin="round"
       aria-hidden
     >
-      {i === 0 ? (
-        <>
-          <path d="M4 13L24 5L56 10L61 29L45 49L14 45L4 13ZM24 5L30 26L14 45M30 26L61 29" />
-          {[
-            [16, 18],
-            [21, 28],
-            [38, 17],
-            [50, 22],
-            [32, 34],
-            [46, 39],
-            [39, 41],
-          ].map(([x, y]) => (
-            <circle key={x} cx={x} cy={y} r="1.9" fill="currentColor" />
-          ))}
-        </>
-      ) : i === 1 ? (
-        <>
-          <path opacity=".45" d="M9 6H58V48H9ZM9 20H58M9 34H58M21 6V48M33 6V48M45 6V48" />
-          <path strokeWidth="2" d="M2 40L21 33L32 15L47 21L64 8M47 21L42 35L55 51" />
-          <path fill="currentColor" opacity=".18" d="M9 34H21V48H9ZM21 20H33V34H21ZM33 6H45V20H33Z" />
-        </>
-      ) : i === 2 ? (
-        <>
-          {Array.from({ length: 12 }, (_, i) => (
-            <rect
-              key={i}
-              x={6 + (i % 4) * 14}
-              y={9 + Math.floor(i / 4) * 13}
-              width="11"
-              height="10"
-              fill="currentColor"
-              stroke="none"
-              opacity={[0.3, 0.14, 0.23, 0.55, 0.12, 0.4, 0.8, 0.16, 0.4, 0.7, 0.24, 0.22][i]}
-            />
-          ))}
-        </>
-      ) : (
-        <>
-          <path d="M31 3L50 9L62 29L46 45L21 50L4 31L11 11ZM11 11L23 19L19 32L4 31M31 3L33 15L45 23L50 9M45 23L42 36L62 29M42 36L46 45M21 50L31 38" />
-          <path fill="currentColor" fillOpacity=".55" d="M23 19L33 15L45 23L42 36L31 38L19 32Z" />
-          <path fill="currentColor" fillOpacity=".22" d="M42 36L62 29L46 45Z" />
-        </>
-      )}
+      {
+        [
+          <g key="points">
+            <path d="M2.5 6 10 2.5 20 5 22 15 16 21.5 5 19Z M10 2.5 12 12 5 19M12 12 22 15" />
+            <g fill="currentColor" stroke="none">
+              <circle cx="7" cy="9" r="1.4" />
+              <circle cx="16" cy="8" r="1.4" />
+              <circle cx="14" cy="17" r="1.4" />
+            </g>
+          </g>,
+          <g key="length">
+            <path opacity=".65" d="M3.5 3.5h17v17h-17zM9 3.5v17m6-17v17M3.5 9h17M3.5 15h17" />
+            <path strokeWidth="1.7" d="M1 19 8 12 14 13 23 4" />
+          </g>,
+          <g key="pivot">
+            <path d="M7 7h14v14H7zM7 14h14m-7-7v14M2 7h2v14H2M7 2v2h14V2" />
+            <path fill="currentColor" fillOpacity=".35" d="M7 14h7v7H7z" />
+          </g>,
+          <g key="neighbors">
+            <path d="M8 4l4-2 4 2v5l4 2v5l-4 2-4-2-4 2-4-2v-5l4-2zM8 9l4 2 4-2m-4 2v5" />
+            <path fill="currentColor" fillOpacity=".35" d="M8 18v-4l4-2 4 2v4l-4 3z" />
+          </g>,
+        ][i]
+      }
     </svg>
   );
 }

@@ -1,7 +1,7 @@
 const { chromium } = require('playwright'),
   fs = require('fs'),
   assert = require('node:assert/strict');
-process.env.RESEARCH_HOST ||= 'http://127.0.0.1:5180';
+process.env.RESEARCH_HOST ||= 'http://127.0.0.1:5181';
 fs.mkdirSync('.tmp', { recursive: true });
 (async () => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
@@ -30,9 +30,47 @@ fs.mkdirSync('.tmp', { recursive: true });
       );
       await p.evaluate(() => document.fonts.ready);
     };
+    const checkMap = async () => {
+      assert.equal(await p.locator('.atlas-frame,.atlas-bordered,[title="图廓与经纬刻度"]').count(), 0);
+      const maps = await p.locator('.rs-map').evaluateAll((nodes) =>
+        nodes.map((map) => {
+          const canvas = map.querySelector('.rs-gl').getBoundingClientRect();
+          const parent = map.parentElement.getBoundingClientRect();
+          const furniture = map.querySelector('.map-furniture');
+          return {
+            fills: Math.abs(canvas.width - parent.width) < 1 && Math.abs(canvas.height - parent.height) < 1,
+            corner:
+              !!furniture &&
+              getComputedStyle(furniture).pointerEvents === 'none' &&
+              furniture
+                .getContext('2d')
+                .getImageData(0, 0, furniture.width, furniture.height)
+                .data.some((x) => x > 0),
+          };
+        }),
+      );
+      assert.ok(maps.length && maps.every((m) => m.fills && m.corner), JSON.stringify(maps));
+      if (await p.locator('.sc-stage').count()) {
+        const css = await p
+          .locator('.sc-stage')
+          .evaluate((el) => [getComputedStyle(el).padding, getComputedStyle(el).gap]);
+        assert.deepEqual(css, ['0px', '1px']);
+      }
+    };
+    const loaded = Promise.all(
+      ['/api/research/regions', '/api/research/regions/tools'].map((path) =>
+        p.waitForResponse((r) => new URL(r.url()).pathname === path && r.ok()).then((r) => r.finished()),
+      ),
+    );
     await p.goto(base);
+    await loaded;
     await p.waitForSelector('.atlas-pair img');
     await ready();
+    const icons = await p
+      .locator('.atlas-tasks svg')
+      .evaluateAll((nodes) => nodes.map((node) => node.clientWidth));
+    assert.equal(icons.length, 4);
+    assert.ok(icons.every((width) => width >= 20 && width <= 24));
     await s('start');
     await theme();
     await ready();
@@ -50,12 +88,29 @@ fs.mkdirSync('.tmp', { recursive: true });
     await p.waitForSelector('.rs-gl[data-rendered=true]');
     await ready();
     await s('work');
-    await p.getByTitle('图廓与经纬刻度').click();
-    await p.waitForSelector('.atlas-frame');
-    await s('framed');
+    await checkMap();
+    const pivot = await p.locator('.rg-matrix table').evaluate((t) => ({
+      collapsed: getComputedStyle(t).borderCollapse,
+      clear: [...t.querySelectorAll('th')].every(
+        (th) => getComputedStyle(th).backgroundColor === 'rgba(0, 0, 0, 0)',
+      ),
+      selected: t.querySelectorAll('button[aria-pressed="true"]').length,
+      fits: t.getBoundingClientRect().bottom <= t.closest('.rs-bottom').getBoundingClientRect().bottom,
+    }));
+    assert.deepEqual(pivot, { collapsed: 'collapse', clear: true, selected: 1, fits: true });
+    assert.equal(await p.locator('.pr-panel summary[aria-current="true"]').count(), 1);
+    assert.equal(await p.locator('.rs-gl').first().getAttribute('data-feature-count'), '9343');
     await theme();
     await wait(950);
+    await p.mouse.move(2, 2);
     await s('workDark');
+    await checkMap();
+    await p.locator('.rs-mapbar .rs-seg').first().getByText('2D').click();
+    await wait(1100);
+    await checkMap();
+    await p.mouse.move(2, 2);
+    await s('workPlanDark');
+    await p.locator('.rs-mapbar .rs-seg').first().getByText('3D').click();
     await theme();
     const exportMap = async (n) => {
       const dl = p.waitForEvent('download', { timeout: 30000 });
@@ -94,7 +149,7 @@ fs.mkdirSync('.tmp', { recursive: true });
       console.log(city, i, (await p.locator('.sc-facts b').allTextContents()).join(' / '));
       await p.mouse.move(2, 2);
       await ready();
-      assert.equal(await p.locator('.atlas-frame').count(), await p.locator('.sc-pane').count());
+      await checkMap();
       const clashes = await p.evaluate(() => {
         const out = [];
         for (const map of document.querySelectorAll('.sc-pane')) {
