@@ -1,7 +1,7 @@
 const { chromium } = require('playwright'),
   fs = require('fs'),
   assert = require('node:assert/strict');
-process.env.RESEARCH_HOST ||= 'http://127.0.0.1:5179';
+process.env.RESEARCH_HOST ||= 'http://127.0.0.1:5180';
 fs.mkdirSync('.tmp', { recursive: true });
 (async () => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
@@ -19,12 +19,53 @@ fs.mkdirSync('.tmp', { recursive: true });
     click = (t) => p.getByText(t, { exact: true }).first().click({ timeout: 8000 }),
     theme = () => p.getByTitle('切换深浅主题').click();
   try {
+    const ready = async () => {
+      await p.waitForFunction(
+        () =>
+          [...document.querySelectorAll('.sc-cover, .atlas-pair .plate')].every(
+            (cover) => cover.querySelector('img')?.naturalWidth > 100,
+          ),
+        null,
+        { timeout: 40000 },
+      );
+      await p.evaluate(() => document.fonts.ready);
+    };
+    await p.goto(base);
+    await p.waitForSelector('.atlas-pair img');
+    await ready();
+    await s('start');
+    await theme();
+    await ready();
+    await s('startDark');
+    await theme();
     await p.goto(base + '&scenes');
     await p.waitForSelector('.sc-cover');
+    await ready();
     await s('gallery');
     await theme();
+    await ready();
     await s('galleryDark');
     await theme();
+    await p.goto(base + '&run=ccc45881-2b4d-4e1c-8cd8-8456eb76abbd&data');
+    await p.waitForSelector('.rs-gl[data-rendered=true]');
+    await ready();
+    await s('work');
+    await p.getByTitle('图廓与经纬刻度').click();
+    await p.waitForSelector('.atlas-frame');
+    await s('framed');
+    await theme();
+    await wait(950);
+    await s('workDark');
+    await theme();
+    const exportMap = async (n) => {
+      const dl = p.waitForEvent('download', { timeout: 30000 });
+      await click('高清图版 ↓');
+      const path = '.tmp/' + n + '.png';
+      await (await dl).saveAs(path);
+      const bytes = fs.readFileSync(path);
+      assert.ok(bytes.readUInt32BE(16) >= 2500);
+      console.log(n, bytes.readUInt32BE(16), bytes.readUInt32BE(20));
+    };
     const open = async (city, i) => {
       if (i === 1) await p.goto(process.env.RESEARCH_HOST + '/?scene=' + city);
       else
@@ -52,12 +93,39 @@ fs.mkdirSync('.tmp', { recursive: true });
         assert.equal(await p.locator('.sc-stage .rs-gl').first().getAttribute('data-feature-count'), '9343');
       console.log(city, i, (await p.locator('.sc-facts b').allTextContents()).join(' / '));
       await p.mouse.move(2, 2);
+      await ready();
+      assert.equal(await p.locator('.atlas-frame').count(), await p.locator('.sc-pane').count());
+      const clashes = await p.evaluate(() => {
+        const out = [];
+        for (const map of document.querySelectorAll('.sc-pane')) {
+          const used = [];
+          for (const span of map.querySelectorAll('.geo-label span')) {
+            if (getComputedStyle(span).visibility !== 'visible' || span.offsetWidth === 0) continue;
+            const b = span.getBoundingClientRect();
+            for (const old of used)
+              if (
+                old.b.left < b.right &&
+                old.b.right > b.left &&
+                old.b.top < b.bottom &&
+                old.b.bottom > b.top
+              )
+                out.push([old.text, span.textContent]);
+            used.push({ b, text: span.textContent });
+          }
+        }
+        return out;
+      });
+      assert.deepEqual(clashes, []);
       await s(city + i);
       await theme();
       await p.mouse.move(2, 2);
       await wait(1400);
       await s(city + i + 'Dark');
+      if ((city === 'weifang' && i === 1) || (city === 'chicago' && i === 3))
+        await exportMap(city + 'PlateDark');
       await theme();
+      await wait(550);
+      if (city === 'weifang' && i === 1) await exportMap('weifangPlate');
       if (city === 'weifang' && i === 5) {
         await p.locator('.sc-evidence').last().click();
         await p.waitForSelector('.desk-reader canvas[data-ready=true]');

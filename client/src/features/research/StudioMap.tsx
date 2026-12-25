@@ -1,3 +1,4 @@
+import { elevationModel } from './height';
 import { loadBasemap } from '../map/basemaps';
 import { useEffect, useRef, useState } from 'react';
 import { Map as GLMap, Marker, ScaleControl, type StyleSpecification } from 'maplibre-gl';
@@ -11,15 +12,17 @@ import {
   type Color,
 } from '@deck.gl/core';
 import { GeoJsonLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
+import { Frame, Crosshair, Minus, Plus, Scan, Compass } from 'lucide-react';
 import { scale, fieldInfo, signed, type DataField, type Pack, type View, type Unit } from './pivot';
 import './label.css';
+import { drawFrame } from './scenes/cartography';
 
 import { lisaColors } from './regions/lisaColors';
 import type { Topic } from './regions/MoranStudy';
 type MapProps = {
   camera?: { center: [number, number]; zoom: number; pitch: number; bearing: number };
   presenting?: boolean;
+  thumbnail?: boolean;
   topic?: Topic;
   pack: Pack;
   schema?: DataField[];
@@ -56,15 +59,15 @@ const labels: [string, number, number, string][] = [
 ];
 type Paint = [string, string, string];
 const shades: Record<string, Paint> = {
-  sea: ['background-color', '#c5e4ef', '#03111f'],
-  land: ['fill-color', '#f4f7fa', '#092134'],
-  water: ['fill-color', '#c4dff2', '#14405c'],
-  river: ['line-color', '#93c6e7', '#166588'],
-  county: ['line-color', '#c0cbd6', '#33465e'],
-  city: ['line-color', '#93a9bd', '#435f77'],
-  road: ['line-color', '#d4dce4', '#14394d'],
-  route: ['line-color', '#c4ccd6', '#22526a'],
-  wf: ['line-color', '#527d9c', '#91b6df'],
+  sea: ['background-color', '#cfe0e8', '#0c1925'],
+  land: ['fill-color', '#efece4', '#1d2b38'],
+  water: ['fill-color', '#cfe0e8', '#142330'],
+  river: ['line-color', '#91b2c1', '#315670'],
+  county: ['line-color', '#c1b9ac', '#33465e'],
+  city: ['line-color', '#b0aaa0', '#435f77'],
+  road: ['line-color', '#d9d2c6', '#14394d'],
+  route: ['line-color', '#c7bcad', '#22526a'],
+  wf: ['line-color', '#6e756f', '#95a9b5'],
 };
 function basemap(dark: boolean, bounds?: number[]): StyleSpecification {
   const layers: StyleSpecification['layers'] = [];
@@ -82,7 +85,7 @@ function basemap(dark: boolean, bounds?: number[]): StyleSpecification {
         source: 'context',
         type: 'fill',
         filter: ['all', filter, ['==', ['geometry-type'], 'Polygon']],
-        paint: { 'fill-color': color },
+        paint: { 'fill-color': color, ...(id === 'water' ? { 'fill-outline-color': '#94b4c4' } : {}) },
       });
     else
       layers.push({
@@ -126,7 +129,7 @@ function basemap(dark: boolean, bounds?: number[]): StyleSpecification {
             type: 'fill',
             source: 'context',
             filter: ['==', ['get', 'kind'], 'water'],
-            paint: { 'fill-color': dark ? '#14405c' : '#c4dff2' },
+            paint: { 'fill-color': dark ? '#142330' : '#cfe0e8' },
           },
         ],
       };
@@ -141,8 +144,8 @@ function basemap(dark: boolean, bounds?: number[]): StyleSpecification {
   };
 }
 function openMap(dark: boolean): StyleSpecification {
-  const line = dark ? '#31546b' : '#ccd6dd',
-    water = dark ? '#144362' : '#b6daea';
+  const line = dark ? '#394c59' : '#cdc6b8',
+    water = dark ? '#0d1e2e' : '#cfe0e8';
   return {
     version: 8,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -153,14 +156,14 @@ function openMap(dark: boolean): StyleSpecification {
         source: 'planet',
         'source-layer': 'park',
         type: 'fill',
-        paint: { 'fill-color': dark ? '#174345' : '#c5decf', 'fill-opacity': 0.62 },
+        paint: { 'fill-color': dark ? '#1e3538' : '#d3dfcd', 'fill-opacity': 0.62 },
       },
       {
         id: 'water',
         source: 'planet',
         'source-layer': 'water',
         type: 'fill',
-        paint: { 'fill-color': water },
+        paint: { 'fill-color': water, 'fill-outline-color': dark ? '#385365' : '#94b4c4' },
       },
       {
         id: 'rivers',
@@ -187,7 +190,7 @@ function openMap(dark: boolean): StyleSpecification {
         type: 'line',
         filter: ['in', 'class', 'motorway', 'primary', 'trunk'],
         paint: {
-          'line-color': dark ? '#487086' : '#acbbc9',
+          'line-color': dark ? '#4a6170' : '#c0b5a2',
           'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.55, 11, 1.4, 16, 3],
         },
       },
@@ -251,19 +254,6 @@ function rgb(hex: string, alpha: number): Color {
   const n = parseInt(hex.slice(1), 16);
   return [n >> 16, (n >> 8) & 255, n & 255, alpha];
 }
-function elevationModel(p: MapProps) {
-  const { view: v, pack } = p;
-  const values = pack.rows
-    .map((u) => u[v.height])
-    .filter((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
-  const max = v.period !== undefined ? 100 : Math.max(0.0001, ...values);
-  const bounds = pack.bounds;
-  const lift = bounds
-    ? Math.max(0.0001, Math.min(1000, Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) * 245))
-    : 215;
-  return (u: Unit) =>
-    v.solid && Number.isFinite(u[v.height]) ? (Math.max(0, u[v.height]) / max) * v.lift * lift : 0;
-}
 const outlines = new WeakMap<
   Pack,
   { zKey: string; lines: { ring: number[][]; z: number; code: string }[] }
@@ -300,7 +290,7 @@ function createLayers(p: MapProps) {
     const unit = units.get(f.properties.code)!;
     if (p.topic) {
       const k = p.topic.clusters[unit.code] ?? '缺测';
-      const fill = k === '不显著' && dark ? '#62778a' : (lisaColors[k] ?? '#635d59');
+      const fill = k === '不显著' && dark ? '#546676' : (lisaColors[k] ?? '#635d59');
       return rgb(fill, selected.size && !selected.has(unit.code) ? 66 : k === '不显著' ? 157 : 244);
     }
     return selected.size && !selected.has(unit.code)
@@ -343,7 +333,7 @@ function createLayers(p: MapProps) {
     stroked: false,
     getElevation: (f) => height(f as Shape),
     getFillColor: (f) => getFillColor(f as Shape),
-    material: { ambient: 0.78, diffuse: 0.68, shininess: 12, specularColor: [12, 18, 24] },
+    material: { ambient: 0.88, diffuse: 0.52, shininess: 12, specularColor: [12, 18, 24] },
     transitions:
       pack.bounds || pack.rows.length > 2000 ? undefined : { getElevation: 320, getFillColor: 180 },
     updateTriggers: {
@@ -385,7 +375,7 @@ function createLayers(p: MapProps) {
       'edges',
       false,
       dense ? 0.45 : 0.9,
-      dense ? [189, 222, 239, 106] : dark ? [175, 224, 255, 186] : [255, 255, 255, 227],
+      dense ? [189, 222, 239, 106] : dark ? [188, 205, 210, 165] : [255, 253, 244, 225],
     ),
     ...(dense && p.group?.size && p.group.size > 12
       ? [outline('peers', true, 0.8, [246, 191, 95, 185], p.group)]
@@ -395,10 +385,10 @@ function createLayers(p: MapProps) {
             outline('peers', true, 2.3, [255, 255, 255, 255], p.group),
           ]
         : []),
-    outline('halo', true, 4.5, [28, 55, 98, 145]),
+    ...(p.thumbnail ? [] : [outline('halo', true, 4.5, [28, 55, 98, 145])]),
     ...network,
     ...dots,
-    outline('focus', true, 2.3, [255, 217, 101, 255]),
+    ...(p.thumbnail ? [] : [outline('focus', true, 2.3, [255, 217, 101, 255])]),
   ];
 }
 
@@ -413,6 +403,42 @@ export function StudioMap(props: MapProps) {
   const [error, setError] = useState('');
   const [brush, setBrush] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; u: Unit }>();
+  const [ornaments, toggleFrame] = useState(false);
+  const framed = !!props.presenting || ornaments;
+  const frame = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const m = active.current?.map,
+      el = frame.current;
+    if (!live || !m || !el) return;
+    let pending = 0;
+    const paint = () => {
+      pending = 0;
+      const width = el.clientWidth,
+        height = el.clientHeight,
+        ratio = window.devicePixelRatio || 1;
+      if (!width || !height) return;
+      el.width = Math.round(width * ratio);
+      el.height = Math.round(height * ratio);
+      const ctx = el.getContext('2d');
+      if (!ctx) return;
+      ctx.scale(ratio, ratio);
+      drawFrame(ctx, m, props.dark);
+    };
+    const schedule = () => {
+      if (!pending) pending = requestAnimationFrame(paint);
+    };
+    m.on('moveend', schedule);
+    m.on('resize', schedule);
+    m.on('idle', schedule);
+    document.fonts.addEventListener('loadingdone', schedule);
+    updateLabelsRef.current();
+    schedule();
+    return () => {
+      cancelAnimationFrame(pending);
+      m.off('moveend', schedule).off('resize', schedule).off('idle', schedule);
+      document.fonts.removeEventListener('loadingdone', schedule);
+    };
+  }, [live, props.dark, framed]);
   const [box, setBox] = useState<{ x: number; y: number; a: number; b: number }>();
   useEffect(() => {
     const prev = state.current;
@@ -420,7 +446,7 @@ export function StudioMap(props: MapProps) {
     const ctx = active.current;
     if (!ctx) return;
     const { map, overlay } = ctx;
-    if (prev.pack !== props.pack) {
+    if (prev.pack !== props.pack || prev.view.solid !== props.view.solid) {
       refreshLabelsRef.current();
       delete host.current!.dataset.settled;
       host.current!.dataset.featureCount = String(props.pack.features.length);
@@ -428,7 +454,7 @@ export function StudioMap(props: MapProps) {
 
     updateLabelsRef.current();
     if (map.getLayer('lakes') && (prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap)) {
-      map.setPaintProperty('lakes', 'fill-color', props.dark ? '#14405c' : '#c4dff2');
+      map.setPaintProperty('lakes', 'fill-color', props.dark ? '#142330' : '#cfe0e8');
       map.setLayoutProperty('lakes', 'visibility', props.view.baseMap ? 'visible' : 'none');
     }
     if ((prev.dark !== props.dark || prev.view.baseMap !== props.view.baseMap) && map.getLayer('land')) {
@@ -516,7 +542,8 @@ export function StudioMap(props: MapProps) {
         map.addSource(key, src);
       }
       for (const layer of style.layers) {
-        if (layer.type === 'symbol' && !props.view.labels) continue;
+        // Atlas names and their collision boxes are drawn by a single label system.
+        if (layer.type === 'symbol' && (!props.view.labels || props.presenting)) continue;
         if (layer.type === 'symbol')
           layer.layout = { ...layer.layout, 'text-padding': 16, 'symbol-avoid-edges': true };
         map.addLayer({ ...layer, id: 'global-' + layer.id });
@@ -536,7 +563,7 @@ export function StudioMap(props: MapProps) {
       map.off('error', onError);
       if (active.current) remove();
     };
-  }, [provider, live, props.dark, props.view.baseMap, props.view.labels, localCredit]);
+  }, [provider, live, props.dark, props.view.baseMap, props.view.labels, props.presenting, localCredit]);
   useEffect(() => {
     const c = active.current;
     if (props.presenting) return;
@@ -577,11 +604,11 @@ export function StudioMap(props: MapProps) {
         : (p.camera ?? camera(map, p.view.solid, p.pack.bounds)),
     );
     p.maps.add(map);
-    map.addControl(new ScaleControl({ maxWidth: 93, unit: 'metric' }), 'bottom-right');
+    if (!p.presenting) map.addControl(new ScaleControl({ maxWidth: 93, unit: 'metric' }), 'bottom-right');
     const lighting = new LightingEffect({
-      ambient: new AmbientLight({ intensity: 0.43 }),
-      primary: new DirectionalLight({ intensity: 1.02, direction: [-1, -2, -3] }),
-      secondary: new DirectionalLight({ intensity: 0.45, direction: [2, 1, -1] }),
+      ambient: new AmbientLight({ intensity: 0.64 }),
+      primary: new DirectionalLight({ intensity: 0.86, direction: [-1, -2, -3] }),
+      secondary: new DirectionalLight({ intensity: 0.34, direction: [2, 1, -1] }),
     });
     const overlay = new MapLibreOverlay({
       interleaved: true,
@@ -595,11 +622,20 @@ export function StudioMap(props: MapProps) {
     const ac = new AbortController();
     const refreshLabels = () => {
       markers.forEach((m) => m.remove());
+      if (p.thumbnail) return;
       const pack = state.current.pack;
       localLabels = pack.bounds
         ? pack.rows.slice(0, 500).map((u) => [u.name, u.anchor[0], u.anchor[1], ''])
         : [];
-      markers = [...localLabels, ...(pack.bounds ? places : labels)].map(([name, lon, lat, cls]) => {
+      const lake: typeof labels =
+        pack.bounds &&
+        pack.bounds[0] < -87.3 &&
+        pack.bounds[2] > -88.3 &&
+        pack.bounds[1] < 42.2 &&
+        pack.bounds[3] > 41.4
+          ? [['Lake Michigan', state.current.view.solid ? -87.51 : -87.589, 41.96, 'sea']]
+          : [];
+      markers = [...localLabels, ...lake, ...(pack.bounds ? places : labels)].map(([name, lon, lat, cls]) => {
         const element = document.createElement('div');
         const text = document.createElement('span');
         text.textContent =
@@ -637,7 +673,17 @@ export function StudioMap(props: MapProps) {
       const sparse = latest.pack.bounds && latest.pack.rows.length > 25 && map.getZoom() < 10.8;
       const focusIndex = latest.pack.rows.findIndex((r) => r.code === latest.focus.code);
       const order = markers.map((_, i) => i);
-      if (focusIndex > 0 && focusIndex < localLabels.length) order.unshift(...order.splice(focusIndex, 1));
+      if (latest.topic && localLabels.length)
+        order.sort((i, j) => {
+          const rank = (k: number) => {
+            if (k >= localLabels.length) return markers[k].getElement().matches('.sea') ? 0 : 2;
+            const cluster = latest.topic!.clusters[latest.pack.rows[k].code];
+            return cluster === 'HH' ? 0 : /^(HL|LL|LH)$/.test(cluster) ? 1 : 3;
+          };
+          return rank(i) - rank(j);
+        });
+      if (focusIndex >= 0 && focusIndex < localLabels.length)
+        order.unshift(...order.splice(order.indexOf(focusIndex), 1));
       for (const i of order) {
         const marker = markers[i],
           element = marker.getElement();
@@ -671,23 +717,45 @@ export function StudioMap(props: MapProps) {
           y = point.y + dy;
         const radius = Math.max(32, ((element.firstElementChild as HTMLElement)?.offsetWidth || 0) / 2 + 10);
         const visible =
-          !(x > el.clientWidth - 97 && Math.abs(y - el.clientHeight / 2) < 102) &&
+          !(
+            x + radius > el.clientWidth - (latest.presenting ? 72 : 50) &&
+            Math.abs(y - el.clientHeight / 2) < 94
+          ) &&
+          (!frame.current ||
+            (x > radius + 25 &&
+              x < el.clientWidth - radius - 25 &&
+              y > 44 &&
+              y < el.clientHeight - 46 &&
+              !(y > el.clientHeight - 156 && x < 415) &&
+              !(y > el.clientHeight - 88 && x > el.clientWidth - 175) &&
+              !(y < 94 && x < 200))) &&
           x > radius &&
           x < el.clientWidth - radius &&
           y > 14 &&
           y < el.clientHeight - (x > el.clientWidth - 140 ? 65 : 33) &&
-          (!sparse || !local || local.code === latest.focus.code || (!latest.topic && i % 10 === 0)) &&
+          (!sparse ||
+            !local ||
+            local.code === latest.focus.code ||
+            (latest.topic && /^(HH|LL|HL|LH)$/.test(latest.topic.clusters[local.code])) ||
+            (!latest.topic && i % 10 === 0)) &&
           (i < localLabels.length ||
-            (latest.view.baseMap && (!latest.pack.bounds || latest.view.provider === 'local'))) &&
+            (latest.view.baseMap &&
+              (!latest.pack.bounds ||
+                latest.presenting ||
+                element.matches('.sea') ||
+                latest.view.provider === 'local'))) &&
           !occupied.some(([a, b, w]) => Math.abs(a - x) < radius + w && Math.abs(b - y) < 31);
+        const cluster = local && latest.topic?.clusters[local.code];
+        element.classList.toggle('atlas-hot', cluster === 'HH' || cluster === 'LL');
         element.style.visibility = visible ? 'visible' : 'hidden';
         const text = element.firstElementChild as HTMLElement | null;
         if (text) text.style.transform = 'translate(' + dx + 'px,' + (dy - 2) + 'px)';
         if (visible) occupied.push([x, y, radius]);
       }
     };
+    document.fonts.addEventListener('loadingdone', updateLabels, { signal: ac.signal });
     updateLabelsRef.current = updateLabels;
-    if (p.pack.bounds)
+    if (!p.thumbnail && p.pack.bounds)
       void fetch('/atlas/places.json', { signal: ac.signal })
         .then((r) => r.json())
         .then((all: [string, number, number, number][]) => {
@@ -735,7 +803,8 @@ export function StudioMap(props: MapProps) {
       active.current = { map, overlay };
       setLive(true);
       const latest = state.current;
-      if (latest.view.solid !== p.view.solid) map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
+      if (!latest.camera && latest.view.solid !== p.view.solid)
+        map.jumpTo(camera(map, latest.view.solid, latest.pack.bounds));
       for (const [key, [field, light, dark]] of Object.entries(shades)) {
         if (!map.getLayer(key)) continue;
         map.setPaintProperty(key, field, latest.dark ? dark : light);
@@ -795,8 +864,9 @@ export function StudioMap(props: MapProps) {
     if (c) c.map.easeTo({ ...camera(c.map, props.view.solid, props.pack.bounds), duration: 360 });
   }
   return (
-    <div className={'rs-map' + (props.view.labels ? '' : ' no-labels')}>
+    <div className={'rs-map' + (framed ? ' atlas-bordered' : '') + (props.view.labels ? '' : ' no-labels')}>
       <div ref={host} className="rs-gl" />
+      {framed && !props.thumbnail && <canvas className="atlas-frame" ref={frame} aria-hidden="true" />}
       {props.view.baseMap && (
         <div className="rs-credit">{provider === 'local' ? localCredit : credit || localCredit}</div>
       )}
@@ -813,6 +883,11 @@ export function StudioMap(props: MapProps) {
         </div>
       )}
       <div className="rs-tools">
+        {!props.presenting && (
+          <button title="图廓与经纬刻度" aria-pressed={ornaments} onClick={() => toggleFrame(!ornaments)}>
+            <Frame />
+          </button>
+        )}
         <button title="指北" onClick={() => active.current?.map.resetNorth()}>
           <Compass />
         </button>

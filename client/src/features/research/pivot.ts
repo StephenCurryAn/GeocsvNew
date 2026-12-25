@@ -180,8 +180,8 @@ export function pivot(rows: Unit[], p: Plan) {
 }
 export type Pivot = ReturnType<typeof pivot>;
 export const schemes = {
-  sea: ['#ff9a47', '#c6dbe6', '#8aeeea', '#28c4cf', '#098bc6', '#19499f'],
-  ember: ['#557dc8', '#ede9e1', '#ffdb9c', '#faaa56', '#ed6a38', '#b6362c'],
+  sea: ['#b45537', '#eee7d5', '#c7dad6', '#80b0b7', '#437e96', '#214964'],
+  ember: ['#35678a', '#f4ead4', '#e8cb98', '#d69a59', '#b5653f', '#843528'],
 };
 export function scale(rows: Unit[], v: View) {
   const colors = schemes[v.palette],
@@ -215,7 +215,7 @@ export function scale(rows: Unit[], v: View) {
     });
     if (separateZero) {
       cuts.unshift(0);
-      ramp.unshift('#617e94');
+      ramp.unshift('#a3afb1');
     }
     return {
       cuts,

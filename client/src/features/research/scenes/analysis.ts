@@ -175,7 +175,7 @@ export async function chapter(c: Chapter) {
         ['三分位', a],
         ['四分位', alt!],
       ] as const)
-        insight(name + ' · n = ' + v.group.length, '+' + num(v.value, 2) + ' pp');
+        insight(name + ' · n = ' + v.group.length, '+' + num(v.value, 2) + ' 个百分点');
       lines.push('柳山镇所在组的建成占比净变化均值，单位为百分点。');
       break;
     case 'bias': {

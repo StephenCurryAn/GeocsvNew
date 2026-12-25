@@ -55,7 +55,33 @@ export type Finding = {
   docs: Doc[];
 };
 export const api = '/api/research/scenes';
-export const getStory = (slug: string) => getJson<Story>(api + '/' + encodeURIComponent(slug));
+// Editorial headings are independent of the immutable research snapshots in existing databases.
+const headings: Record<string, string[][]> = {
+  weifang: [
+    ['建成空间演变', '与分组敏感性'],
+    ['征地样本匹配', '与选择偏差'],
+    ['村居建成形态', '与征地关联密度'],
+    ['征地密度集聚', '与多重检验'],
+    ['东七村征地范围', '与文书核查'],
+  ],
+  chicago: [
+    ['城市服务请求', '空间分布格局'],
+    ['街道坑洞投诉', '局部集聚格局'],
+    ['街道与巷道坑洞', '热点的空间分异'],
+    ['街道与巷道投诉', '社区尺度相关性'],
+  ],
+};
+export function titleLines(app: Story, chapter: Chapter) {
+  return (app.builtin && headings[app.slug]?.[app.chapters.indexOf(chapter)]) || [chapter.title];
+}
+export async function getStory(slug: string) {
+  const story = await getJson<Story>(api + '/' + encodeURIComponent(slug));
+  if (story.builtin)
+    story.chapters.forEach((ch, i) => {
+      ch.title = headings[story.slug]?.[i]?.join('') ?? ch.title;
+    });
+  return story;
+}
 export const url = (slug: string, chapter = 0) =>
   '?scene=' + encodeURIComponent(slug) + '&chapter=' + (chapter + 1);
 export function review(a: Story, i: number, side = 'snapshot') {

@@ -1,0 +1,356 @@
+:root {
+  --font-atlas-serif: 'Source Serif 4 Variable', 'Noto Serif SC Variable', serif;
+  --font-ui-sans: 'Inter Variable', 'Noto Sans SC Variable', sans-serif;
+  --font-carto-mono: 'JetBrains Mono Variable', 'Noto Sans SC Variable', monospace;
+}
+#root .research {
+  --surface: #f6f4ee;
+  --panel: #fcfbf8;
+  --ink: #1b2a36;
+  --secondary: #485763;
+  --muted: #616e75;
+  --border: #d8d3c8;
+  --inset: #f2efe7;
+  --hover: #efece2;
+  --accent: #234e70;
+  --deep: #244861;
+  --pale: #e1e9eb;
+  --glass: #fcfbf8f5;
+  --float: none;
+  --rubric: #a04d33;
+  --wash: var(--surface);
+  --tone: var(--accent);
+  --mono: var(--font-carto-mono);
+  --sea: var(--accent);
+  --rule: var(--border);
+  --wf-blue: var(--accent);
+  font-family: var(--font-ui-sans);
+}
+#root .research.dark {
+  --surface: #0c1219;
+  --panel: #121a24;
+  --ink: #eae6df;
+  --secondary: #bfccd3;
+  --muted: #9aabb7;
+  --border: #2a3a48;
+  --inset: #0f1720;
+  --hover: #203242;
+  --accent: #acceea;
+  --deep: #2b5169;
+  --pale: #25394a;
+  --glass: #121a24f5;
+  --rubric: #e0a478;
+  color-scheme: dark;
+}
+#root .research button {
+  border-radius: 3px;
+}
+#root .research :is(button, input, select, textarea) {
+  font-family: inherit;
+}
+#root .research :is(.rs-header, .rs-head-end) {
+  background: var(--panel);
+}
+#root .research .rs-header {
+  border-bottom: 1px solid var(--border);
+}
+#root .research .rs-brand {
+  font: 600 23px/1 var(--font-atlas-serif);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+#root .atlas-mark {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+}
+#root .rs-header nav button {
+  border-radius: 0;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+#root .rs-header nav button.active {
+  background: none;
+  color: var(--accent);
+  font-weight: 550;
+}
+#root .rs-header nav button.active:after {
+  background: var(--accent);
+}
+#root .research .rs-header nav button:hover {
+  background: var(--inset);
+}
+#root
+  .research
+  :is(.rs-tools, .rs-seg, .ev-key, .pr-legend, .rs-map-label, .rs-tooltip, .rs-legend, .rs-readout) {
+  border-radius: 2px;
+  box-shadow: none;
+  backdrop-filter: none;
+  border-color: var(--border);
+}
+#root .research :is(.rs-primary, .sc-primary, .launch-drop) {
+  background: var(--deep);
+  color: #fff;
+  border-radius: 2px;
+  font-weight: 500;
+}
+#root .research :is(.rs-primary, .sc-primary, .launch-drop):hover {
+  background: #376486;
+  color: white;
+}
+#root .research :is(.rs-tools button, .rs-seg button, .rs-tabbar button) {
+  border-radius: 1px;
+}
+#root .research .rs-gl .geo-label {
+  font-family: var(--font-ui-sans);
+  font-weight: 500;
+  color: var(--ink);
+  text-shadow:
+    0 0 3px var(--panel),
+    0 0 4px var(--panel),
+    1px 1px 1px var(--panel),
+    -1px -1px 1px var(--panel);
+}
+#root .research .rs-gl .geo-label.city {
+  color: var(--secondary);
+  font-weight: 400;
+}
+#root .research .rs-gl .geo-label.sea {
+  font: italic 500 16px var(--font-atlas-serif);
+  letter-spacing: 0.16em;
+  color: #466e84;
+  text-shadow: none;
+}
+#root .research.dark .rs-gl .geo-label.sea {
+  color: #8caab9;
+}
+#root .research .rs-gl .geo-label.main {
+  font-weight: 600;
+}
+#root .research :is(.rs-matrix, .ag-root-wrapper, .rs-gl) {
+  font-family: var(--font-ui-sans);
+}
+#root
+  .research
+  :is(
+    .rs-matrix small,
+    .rs-legend small,
+    .ev-key small,
+    .maplibregl-ctrl-scale,
+    .pr-legend small,
+    .rs-ticks
+  ) {
+  font-family: var(--mono);
+}
+#root .rg-home,
+.scene19 .sc-library > div {
+  width: min(1344px, 90vw);
+}
+#root .rg-home {
+  padding-top: clamp(28px, 5.2vh, 54px);
+}
+#root .rg-home h1,
+#root .sc-library h1 {
+  font: 600 clamp(26px, 2.3vw, 36px) / 1.4 var(--font-atlas-serif);
+  letter-spacing: 0.05em;
+}
+#root .rg-home h2,
+#root .sc-library h2 {
+  font: 600 21px/1.5 var(--font-atlas-serif);
+  letter-spacing: 0.03em;
+}
+#root .rg-home h2 {
+  border-bottom: 1.4px solid var(--ink);
+  padding: 0 0 10px;
+  margin: 0 0 13px;
+}
+#root .rg-home h2 button {
+  font: 400 12px var(--font-ui-sans);
+  color: var(--accent);
+}
+.atlas-index {
+  font: 400 11px/1.5 var(--mono);
+  color: var(--muted);
+  letter-spacing: 0.07em;
+}
+#root .rg-home .search-task {
+  box-shadow: none;
+  border-radius: 2px;
+  background: var(--panel);
+}
+#root .rg-home .atlas-tasks {
+  margin: clamp(24px, 3.5vh, 36px) 0 clamp(28px, 4.6vh, 48px);
+  padding: 14px 0;
+}
+#root .atlas-tasks b {
+  font-weight: 530;
+  font-family: var(--font-ui-sans);
+}
+#root .atlas-tasks svg {
+  color: var(--accent);
+}
+#root .rg-home .atlas-pair {
+  gap: 26px;
+}
+#root .rg-home .atlas-pair button {
+  border: 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+  align-self: start;
+}
+.plate-heading,
+.sc-number {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--secondary);
+  font: 11px/1.5 var(--mono);
+  letter-spacing: 0.12em;
+  margin-bottom: 9px;
+}
+.plate-heading span:first-child,
+.sc-number span:first-child {
+  color: var(--rubric);
+}
+#root .plate,
+#root .sc-cover {
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--ink) 44%, var(--border));
+  background: var(--panel);
+  border-radius: 0;
+}
+#root .plate img,
+#root .sc-cover img {
+  border: 1px solid var(--border);
+  transition: none;
+  transform: none;
+  aspect-ratio: 1.48;
+}
+#root .atlas-pair button:hover .plate,
+#root .sc-cover:hover {
+  border-color: var(--rubric);
+}
+#root .atlas-pair article {
+  padding: 16px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#root .atlas-pair article b {
+  font: 600 clamp(18px, 1.5vw, 24px) / 1.5 var(--font-atlas-serif);
+  color: inherit;
+  letter-spacing: 0.03em;
+  order: -1;
+  margin: 0;
+}
+#root .atlas-pair article p {
+  font-size: 13px;
+  margin: 0;
+  color: var(--secondary);
+}
+#root .atlas-pair article small {
+  display: none;
+}
+#root .atlas-pair article footer {
+  border: none;
+  padding: 0;
+  margin: 2px 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+#root .rg-home aside a {
+  border-radius: 0;
+  padding: 12px 0;
+}
+#root .rg-home aside b {
+  font-weight: 450;
+  font-family: var(--font-ui-sans);
+}
+#root .rg-home aside i {
+  border-radius: 0;
+  background: var(--rubric);
+  width: 4px;
+  height: 4px;
+  transform: rotate(45deg);
+}
+#root .rg-home aside small {
+  font-family: var(--mono);
+}
+#root .rg-home aside em {
+  color: var(--rubric);
+}
+@media (max-width: 760px) {
+  #root .rs-header nav button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  #root .rs-header .rs-brand {
+    font-size: 17px;
+    gap: 4px;
+  }
+}
+
+#root .research .rg-matrix :is(th, b, small) {
+  font-family: var(--mono);
+  font-weight: 450;
+}
+#root .research .rg-matrix td button.chosen {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#root .research .rs-gl .geo-label.atlas-hot {
+  color: white;
+  text-shadow:
+    0 0 2px #63312a,
+    0 1px 2px #51221c,
+    1px 0 2px #5f2720;
+  font-size: 12px;
+}
+#root .research .atlas-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+#root .research .atlas-bordered .maplibregl-ctrl-scale {
+  display: none;
+}
+#root .research .atlas-bordered .rs-tools {
+  right: 36px;
+}
+#root .research .atlas-bordered .rs-credit {
+  right: 161px;
+  bottom: 26px;
+}
+#root .research :has(> .rs-map.atlas-bordered) > .rs-mapbar {
+  top: 34px;
+  left: 35px;
+  right: 35px;
+}
+#root .research :has(> .rs-map.atlas-bordered) > :is(.ev-key, .pr-legend, .rs-legend) {
+  bottom: 48px;
+  left: 36px;
+}
+#root
+  .research
+  :is(
+    .rs-tools,
+    .rs-seg,
+    .rs-state,
+    .ev-key,
+    .pr-legend,
+    .rs-legend,
+    .desk-side textarea,
+    .rs-layer,
+    .rs-mapbar button,
+    .rg-matrix td button
+  ) {
+  border-radius: 2px;
+}
+#root .research .rs-state {
+  background: transparent;
+}

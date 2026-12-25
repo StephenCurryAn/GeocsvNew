@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GeoCSV · 地图集改版对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f4ee;color:#213344;font:14px system-ui,sans-serif}
+header,main{width:min(95%,1600px);margin:auto}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:18px 0}
+h1{font:600 24px "Noto Serif SC","Source Han Serif SC",STSong,serif;margin:0 auto 0 0}
+button,select{color:inherit;background:transparent;padding:8px 12px;border:1px solid #b6b2a9;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#234e70;color:#fff}
+section{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+section.single{grid-template-columns:minmax(0,1fr)}
+figure{margin:0;min-width:0}figcaption{border-top:1px solid;padding:10px 0;color:#455565}
+img{display:block;border:1px solid #c5c2b8;width:100%}
+p{font-size:12px;color:#596775}a{color:#244861}
+@media(max-width:850px){section{grid-template-columns:1fr}h1{width:100%}}
+</style>
+<header><h1>GeoCSV　图幅对读</h1>
+<select aria-label="图幅" id="view">
+<option value="chicago3">芝加哥 · 热点分异</option>
+<option value="weifang1">潍坊 · 立体形态</option>
+<option value="weifang3">潍坊 · 9,343 村居</option>
+<option value="weifang4">潍坊 · 局部检验</option>
+<option value="weifang5">潍坊 · 东七村与原件</option>
+<option value="gallery">场景目录</option>
+<option value="print">芝加哥 · 高清图版</option>
+</select>
+<button id="mode" aria-pressed="false">深色</button>
+<button data-index="0" aria-pressed="true">并排</button><button data-index="1" aria-pressed="false">改版前</button><button data-index="2" aria-pressed="false">改版后</button></header>
+<main><section><figure><figcaption>19　原版</figcaption><a target="_blank"><img alt="改版前"></a></figure><figure><figcaption>20　地图集版</figcaption><a target="_blank"><img alt="改版后"></a></figure></section>
+<p>点击任一幅图查看原始像素。两版均使用同一研究数据，在线底图状态及图面范围可能略有差别。</p>
+</main>
+<script>
+const view=document.getElementById('view'),mode=document.getElementById('mode'),figures=document.querySelectorAll('figure'),group=document.querySelector('section')
+let dark=false,focusMode=0
+function render(){
+ const print=view.value==='print'
+ mode.disabled=print
+ mode.setAttribute('aria-pressed',!print&&dark)
+ group.classList.toggle('single',!!focusMode)
+ figures.forEach((f,i)=>{
+  f.hidden=!!focusMode&&focusMode!==i+1
+  const src=(i?'':'../19-scene-apps/')+(print?(i?'chicagoPlate':'chicago'):view.value+(dark?'Dark':''))+'.png'
+  f.querySelector('a').href=src
+  f.querySelector('img').src=src
+ })
+ document.querySelectorAll('[data-index]').forEach(b=>b.setAttribute('aria-pressed',focusMode===Number(b.dataset.index)))
+}
+view.onchange=render;mode.onclick=()=>{dark=!dark;render()}
+document.querySelectorAll('[data-index]').forEach(b=>b.onclick=()=>{focusMode=Number(b.dataset.index);render()})
+render()
+</script></html>

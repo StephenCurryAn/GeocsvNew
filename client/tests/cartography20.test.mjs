@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  coordinateLabel,
+  tickStep,
+  edgeTicks,
+  edgeAxis,
+  distanceMeters,
+  overlaps,
+  selectLabels,
+} from '../src/features/research/scenes/cartography.ts';
+
+test('geographic labels carry hemisphere and fractional minutes', () => {
+  assert.equal(coordinateLabel(118.5, true, 0.5), '118°30′E');
+  assert.equal(coordinateLabel(-87.25, true, 0.25), '87°15′W');
+  assert.equal(coordinateLabel(-36.5, false, 0.5), '36°30′S');
+  assert.equal(coordinateLabel(37, false, 1), '37°N');
+  assert.equal(tickStep(1, 4), 15 / 60);
+});
+test('screen edge crossings are located in projected coordinates', () => {
+  const map = { unproject: ([x, y]) => ({ lng: 118 + x / 100, lat: 36 + y / 100 }) };
+  const ticks = edgeTicks(map, [0, 0], [100, 0], true, 4);
+  assert.ok(ticks.length >= 1 && ticks.length <= 4);
+  for (const t of ticks) assert.ok(Math.abs(118 + t.pos - t.value) < 1e-5);
+});
+test('distance is metric and labels respect priority and margins', () => {
+  assert.ok(Math.abs(distanceMeters({ lng: 0, lat: 0 }, { lng: 1, lat: 0 }) - 111195) < 10);
+  const a = { x: 10, y: 10, w: 20, h: 10 },
+    b = { x: 20, y: 10, w: 20, h: 10 },
+    c = { x: 60, y: 10, w: 20, h: 10 };
+  assert.ok(overlaps(a, b));
+  assert.deepEqual(selectLabels([a, b, c, { x: -1, y: 0, w: 10, h: 10 }], { x: 0, y: 0, w: 100, h: 100 }), [
+    a,
+    c,
+  ]);
+  assert.deepEqual(selectLabels([a, b, c], { x: 0, y: 0, w: 100, h: 100 }, [a]), [c]);
+});
+
+test('rotated edges select the changing coordinate and longitude wraps at the date line', () => {
+  const rotated = { unproject: ([x, y]) => ({ lng: 179 + y / 100, lat: 36 + x / 100 }) };
+  assert.equal(edgeAxis(rotated, [0, 0], [100, 0]), false);
+  assert.equal(edgeAxis(rotated, [0, 0], [0, 100]), true);
+  assert.equal(coordinateLabel(181.5, true, 0.5), '178°30′W');
+  const wrapped = { unproject: ([x]) => ({ lng: ((179 + x / 50 + 180) % 360) - 180, lat: 0 }) };
+  const ticks = edgeTicks(wrapped, [0, 0], [100, 0], true, 4);
+  assert.ok(ticks.some((t) => t.value > 180));
+});

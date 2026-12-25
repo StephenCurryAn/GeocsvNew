@@ -93,7 +93,7 @@ export function DynamicMatrix({
                           style={{
                             background:
                               'color-mix(in srgb,' +
-                              (val < 0 ? '#ec9354' : '#13b3b5') +
+                              (val < 0 ? 'var(--rubric)' : 'var(--accent)') +
                               ' ' +
                               (7 + (Math.abs(val || 0) / max) * 27) +
                               '%,var(--panel))',

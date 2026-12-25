@@ -1,23 +1,6 @@
 .research.rg-start {
   display: block;
-  --surface: #f3f6f7;
-  --ink: #132f3d;
-  --secondary: #546b79;
-  --border: #dae3e7;
-  --accent: #006c71;
-  --mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, monospace;
-  background: linear-gradient(180deg, var(--panel) 10px, var(--surface) 55%);
-  font-family:
-    Inter, 'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', MiSans, 'Noto Sans SC', 'Microsoft YaHei UI',
-    sans-serif;
-}
-.research.rg-start.dark {
-  --surface: #09141e;
-  --panel: #101f2b;
-  --ink: #e8f3f7;
-  --secondary: #a3bbcb;
-  --border: #253b48;
-  --accent: #6ed7d1;
+  background: var(--surface);
 }
 .research.rg-start :is(button, input, a, b) {
   font-family: inherit;
@@ -217,41 +200,6 @@
 .atlas-pair button:hover img {
   transform: scale(1.045);
 }
-.plate span,
-.plate small {
-  position: absolute;
-  left: 20px;
-}
-.plate span {
-  top: 19px;
-  font:
-    600 11px 'Segoe UI',
-    sans-serif;
-  letter-spacing: 0.21em;
-  color: #1c4456;
-}
-.rg-home .plate small {
-  bottom: 18px;
-  font-size: 11px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #163849;
-}
-.plate small:before {
-  content: '';
-  display: block;
-  height: 9px;
-  width: 9px;
-  background: #c83140;
-}
-.atlas-pair button + button .plate :is(span, small) {
-  color: #cbdde6;
-}
-.atlas-pair button + button .plate small:before {
-  width: 30px;
-  background: linear-gradient(90deg, #235aab, #6ee5df, #ff9340);
-}
 .atlas-pair article {
   padding: 19px 21px;
 }
@@ -303,18 +251,6 @@
   color: var(--accent);
 }
 
-.research .rg-home .plate small {
-  font-size: 12px;
-  font-weight: 500;
-}
-.rg-home .plate:first-child small {
-  gap: 7px;
-}
-.atlas-pair button:first-child .plate small {
-  padding: 3px 7px;
-  border-radius: 3px;
-  background: #ffffffcc;
-}
 .rg-home .atlas-pair article footer {
   font-size: 11px;
 }

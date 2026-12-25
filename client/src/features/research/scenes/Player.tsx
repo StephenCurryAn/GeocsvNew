@@ -2,9 +2,9 @@ import { lazy, Suspense, useState, useRef, useEffect, useMemo, type ReactNode } 
 
 import type { Map as GLMap } from 'maplibre-gl';
 import { StudioMap } from '../StudioMap';
-import { signed, type Unit } from '../pivot';
+import { scale, signed, type Unit } from '../pivot';
 import { chapter, num, type Content, type Plate } from './analysis';
-import { review, url, type Story } from './model';
+import { review, url, titleLines, type Story } from './model';
 import { brief, png } from './export';
 import '../flow/workspace.css';
 const Reader = lazy(() => import('../flow/Reader'));
@@ -42,6 +42,8 @@ function Pane({
   dual: boolean;
 }) {
   const sel = useMemo(() => paneSelection(p, kind), [p, kind]);
+  const ramp = useMemo(() => scale(p.pack.rows, p.s.view), [p]);
+  const fixed = p.s.view.color === 'shareChange' && !p.s.view.grading;
   const focus = p.rows.find((u) => u.code === code) ?? p.focus;
   const camera = useMemo(() => {
     const h = window.innerHeight - 158,
@@ -70,14 +72,29 @@ function Pane({
       {title && <strong className="sc-side-title">{title}</strong>}
       <div className="sc-key">
         <b>{p.tags}</b>
-        <div>
-          {p.legend.map(([color, v], i) => (
-            <span key={i}>
-              <i style={{ background: color }} />
-              {v}
-            </span>
-          ))}
-        </div>
+        {p.topic || fixed || !ramp.cuts.length ? (
+          <div className={p.topic ? 'key-category' : 'key-fixed'}>
+            {p.legend.map(([color, v], i) => (
+              <span key={i}>
+                <i style={{ background: color }} />
+                {v}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="key-scale"
+            style={{ gridTemplateColumns: 'repeat(' + ramp.colors.length + ',1fr)' }}
+          >
+            {ramp.colors.map((color, j) => (
+              <i key={j} style={{ background: color }}>
+                {j < ramp.cuts.length && (
+                  <em title={String(ramp.cuts[j])}>{Number(ramp.cuts[j].toFixed(2))}</em>
+                )}
+              </i>
+            ))}
+          </div>
+        )}
         {p.s.view.solid && <small>高度 · {p.field(p.s.view.height)}</small>}
       </div>
     </div>
@@ -222,8 +239,12 @@ export default function Player({ app, dark, toggle }: { app: Story; dark: boolea
         {current && a && (
           <>
             <aside key={current.c.title}>
+              <div className="folio">
+                <span>PLATE {two(i + 1)}</span>
+                <i /> <span>{two(app.chapters.length)}</span>
+              </div>
               <small>
-                {app.region} /
+                {app.region} ·{' '}
                 {app.slug === 'weifang'
                   ? current.c.kind === 'proof'
                     ? '2022 年原件'
@@ -234,7 +255,11 @@ export default function Player({ app, dark, toggle }: { app: Story; dark: boolea
                     ? '2024.01'
                     : 'v' + app.revision}
               </small>
-              <h1>{current.c.title}</h1>
+              <h1>
+                {titleLines(app, current.c).map((part, n) => (
+                  <span key={n}>{part}</span>
+                ))}
+              </h1>
               <p>{current.c.text}</p>
               <section className="sc-facts">
                 {current.facts.map(([k, v], j) => (
@@ -367,7 +392,11 @@ export default function Player({ app, dark, toggle }: { app: Story; dark: boolea
           {app.chapters.map((ch, n) => (
             <button key={n} aria-current={i === n ? 'step' : undefined} onClick={() => go(n)}>
               <span>{two(n + 1)}</span>
-              {ch.title}
+              {app.builtin
+                ? (app.slug === 'chicago'
+                    ? ['请求分布', '街道热点', '热点分异', '社区相关性']
+                    : ['建成演变', '样本偏差', '关联密度', '空间集聚', '文书核查'])[n]
+                : ch.title}
             </button>
           ))}
         </nav>

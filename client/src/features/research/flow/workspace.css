@@ -1,9 +1,6 @@
 .research.wf.desk {
   --tint: color-mix(in srgb, var(--accent) 10%, var(--panel));
-  --accent: #007f86;
   --wf-blue: var(--accent);
-  --deep: #007980;
-  --pale: #e0f5f4;
   display: flex;
   flex-direction: row;
   height: 100%;
@@ -11,10 +8,6 @@
   min-width: 0;
   flex: 1;
   position: relative;
-}
-.research.wf.desk.dark {
-  --accent: #58ddda;
-  --pale: #123842;
 }
 .desk-main,
 .desk-side,
@@ -71,13 +64,13 @@
   font-weight: 600;
 }
 .desk .desk-primary {
-  background: #007f82;
+  background: var(--deep);
   color: white;
   border-radius: 6px;
   padding: 6px 12px;
 }
 .desk .desk-primary:hover {
-  background: #06989e;
+  background: #396585;
   color: white;
 }
 .desk select {

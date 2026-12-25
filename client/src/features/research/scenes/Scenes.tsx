@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { api, getStory, url, type Story, type Entry, type Finding } from './model';
-import { getJson, study } from '../studyData';
-import { lisaColors } from '../regions/lisaColors';
+import { getJson } from '../studyData';
+import { PlateCover } from './PlateCover';
 import Player from './Player';
 import './scenes.css';
+import './plates.css';
 const q = new URLSearchParams(location.search);
 const slug = q.get('scene');
 export default function Scenes() {
@@ -55,9 +56,19 @@ export default function Scenes() {
         <>
           <header className="rs-header">
             <div className="rs-brand">
-              <svg viewBox="0 0 32 32">
-                <path fill="#06989c" d="M2 10 16 2l14 8-14 8z" />
-                <path fill="#267fbd" d="m2 14 14 8 14-8v5l-14 8-14-8z" />
+              <svg viewBox="0 0 40 40" aria-hidden="true" className="atlas-mark">
+                <circle cx="20" cy="20" r="14.5" stroke="currentColor" fill="none" strokeWidth="1.35" />
+                <path
+                  d="M20 0 23.8 16.2 40 20 23.8 23.8 20 40 16.2 23.8 0 20 16.2 16.2Z"
+                  fill="var(--panel)"
+                  stroke="currentColor"
+                  strokeWidth=".9"
+                />
+                <path
+                  fill="currentColor"
+                  d="M20 0 23.8 16.2 20 20 16.2 16.2ZM20 20 40 20 23.8 23.8ZM0 20H20L16.2 16.2ZM20 20V40L16.2 23.8Z"
+                />
+                <path fill="var(--rubric)" d="M20 0V20L16.2 16.2Z" />
               </svg>
               GeoCSV
             </div>
@@ -72,8 +83,10 @@ export default function Scenes() {
             <div>
               <header>
                 <div>
-                  <h1>场景应用</h1>
-                  <span>已发布 · {entries.length} 个专题</span>
+                  <h1>专题地图集</h1>
+                  <span>
+                    已发布 {entries.length} 个专题 · {entries.reduce((n, e) => n + e.count, 0)} 幅地图
+                  </span>
                 </div>
                 <button className="sc-primary" onClick={() => setEdit(null)}>
                   ＋ 新建场景
@@ -81,9 +94,10 @@ export default function Scenes() {
               </header>
               {error && <p role="alert">{error}</p>}
               <section>
-                {entries.map((e) => (
+                {entries.map((e, index) => (
                   <Plate
                     item={e}
+                    index={index}
                     key={e.slug}
                     edit={() =>
                       getStory(e.slug)
@@ -93,6 +107,9 @@ export default function Scenes() {
                   />
                 ))}
               </section>
+              <div className="atlas-imprint">
+                底图资料 © OpenStreetMap contributors · Natural Earth · US Census Bureau · DataV.GeoAtlas
+              </div>
             </div>
           </main>
           {edit !== undefined && <Editor current={edit} close={() => setEdit(undefined)} />}
@@ -101,7 +118,8 @@ export default function Scenes() {
     </div>
   );
 }
-function Plate({ item: e, edit }: { item: Entry; edit: () => void }) {
+function Plate({ item: e, edit, index }: { item: Entry; index: number; edit: () => void }) {
+  const [range, setRange] = useState('');
   const [note, tell] = useState(''),
     [manual, show] = useState('');
   const link = new URL(url(e.slug), location.href).href;
@@ -121,11 +139,20 @@ function Plate({ item: e, edit }: { item: Entry; edit: () => void }) {
   }
   return (
     <article>
-      <a href={url(e.slug)} className="sc-cover">
-        {e.builtin ? <img src={'/atlas/' + e.slug + '17.png'} alt={e.title} /> : <Preview entry={e} />}
+      <div className="sc-number">
+        <span>ATLAS {String(index + 1).padStart(2, '0')}</span>
         <span>{e.region}</span>
-        <b>↗</b>
+      </div>
+      <a
+        href={url(e.slug)}
+        className="sc-cover"
+        onLoadCapture={(e) => {
+          if (e.target instanceof HTMLImageElement) setRange(e.target.dataset.extent ?? '');
+        }}
+      >
+        <PlateCover entry={e} />
       </a>
+      <div className="atlas-extent">{range}</div>
       <section>
         <small>
           {e.builtin
@@ -138,7 +165,7 @@ function Plate({ item: e, edit }: { item: Entry; edit: () => void }) {
           <a href={url(e.slug)}>{e.title}</a>
         </h2>
         <footer>
-          <a href={url(e.slug)}>进入导览 {e.count} 章 →</a>
+          <a href={url(e.slug)}>导览 · {e.count} 幅 →</a>
           <span>{note}</span>
           {!e.builtin && <button onClick={edit}>编辑</button>}
           <button onClick={() => copy()}>复制链接</button>
@@ -148,53 +175,6 @@ function Plate({ item: e, edit }: { item: Entry; edit: () => void }) {
       </section>
     </article>
   );
-}
-function Preview({ entry }: { entry: Entry }) {
-  const [src, set] = useState('');
-  useEffect(() => {
-    let dead = false;
-    study(entry.run)
-      .then(async ({ pack }) => {
-        const { scale } = await import('../pivot');
-        const canvas = document.createElement('canvas');
-        canvas.width = 1152;
-        canvas.height = 490;
-        const ctx = canvas.getContext('2d')!;
-        const [x, y, X, Y] = pack.bounds ?? [117.83, 35.52, 120.1, 37.44],
-          k = Math.min(1080 / ((X - x) * 0.8), 470 / (Y - y));
-        const palette = scale(pack.rows, entry.view),
-          units = new Map(pack.rows.map((u) => [u.code, u]));
-        ctx.lineWidth = 0.7;
-        ctx.strokeStyle = '#c4ddef';
-        for (const f of pack.features) {
-          ctx.beginPath();
-          const rings =
-            f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
-          for (const ring of rings) {
-            ring.forEach(([a, b], i) => {
-              const p = 576 + (a - (x + X) / 2) * k * 0.8,
-                q = 245 - (b - (y + Y) / 2) * k;
-              if (i) ctx.lineTo(p, q);
-              else ctx.moveTo(p, q);
-            });
-            ctx.closePath();
-          }
-          const u = units.get(f.properties.code);
-          if (u) {
-            ctx.fillStyle =
-              (entry.topic && lisaColors[String(u[entry.topic as keyof typeof u])]) || palette.hex(u);
-            ctx.fill('evenodd');
-            ctx.stroke();
-          }
-        }
-        if (!dead) set(canvas.toDataURL());
-      })
-      .catch(() => {});
-    return () => {
-      dead = true;
-    };
-  }, [entry]);
-  return src ? <img src={src} alt={entry.title} /> : <i>读取研究区…</i>;
 }
 type Item = { title: string; text: string; finding: string; pdf?: string; page?: number };
 function Editor({ current, close }: { current: Story | null; close: () => void }) {

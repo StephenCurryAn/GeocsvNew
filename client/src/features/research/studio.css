@@ -1,44 +1,12 @@
 .research {
-  --panel: #fff;
-  --ink: #162338;
-  --secondary: #52657d;
-  --muted: #657891;
-  --border: #e1e7f0;
-  --inset: #f3f6fa;
-  --hover: #eff6ff;
-  --accent: #096dd3;
-  --deep: #1468ce;
-  --pale: #e9f3ff;
-  --glass: #ffffffed;
-  --float: 0 2px 7px #1b395413, 0 1px 2px #1b395409;
-  --mono: 'JetBrains Mono', Consolas, 'SFMono-Regular', monospace;
   height: 100dvh;
   width: 100%;
   background: var(--panel);
   color: var(--ink);
-  font:
-    13px/1.5 Inter,
-    'Segoe UI',
-    'Microsoft YaHei',
-    sans-serif;
-  letter-spacing: 0.05px;
+  font: 13px/1.5 var(--font-ui-sans);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   scrollbar-color: var(--border) transparent;
-}
-.research.dark {
-  --panel: #0f1929;
-  --ink: #e7f0ff;
-  --secondary: #bacbe2;
-  --muted: #91a6c0;
-  --border: #23334a;
-  --inset: #0b1423;
-  --hover: #142a43;
-  --accent: #69bfff;
-  --deep: #145fb9;
-  --pale: #153452;
-  --glass: #0d1421dc;
-  --float: 0 3px 12px #030a1366;
 }
 .research button,
 .rs-drawer button {
