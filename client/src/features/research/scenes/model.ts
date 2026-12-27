@@ -35,6 +35,8 @@ export type Story = {
   region: string;
   revision: number;
   builtin: boolean;
+  public?: boolean;
+  mine?: boolean;
   chapters: Chapter[];
 };
 export type Entry = Omit<Story, 'chapters'> & {

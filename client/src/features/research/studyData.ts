@@ -1,6 +1,7 @@
 import type { Pack, Unit } from './pivot';
 import type { Binding } from './Library';
 export type Run = {
+  readOnly?: boolean;
   status: 'idle' | 'running' | 'failed' | 'succeeded';
   progress: number;
   rows?: Unit[];

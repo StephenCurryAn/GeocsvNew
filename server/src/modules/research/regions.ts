@@ -485,7 +485,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       res.json(
         (
           await pool.query(
-            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode, (SELECT count(*)::int FROM geocsv_research_units WHERE run_id=r.id) AS n, binding->'project'->>'root' AS root, created_at FROM geocsv_research_runs r WHERE status='succeeded' AND owner_id=$1 ORDER BY created_at DESC LIMIT 30`,
+            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode, (SELECT count(*)::int FROM geocsv_research_units WHERE run_id=r.id) AS n, binding->'project'->>'root' AS root, is_public as public, created_at FROM geocsv_research_runs r WHERE status='succeeded' AND owner_id=$1 ORDER BY coalesce(assigned_at,created_at) DESC,created_at DESC`,
             [res.locals.owner],
           )
         ).rows,

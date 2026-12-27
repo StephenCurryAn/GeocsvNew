@@ -1,5 +1,7 @@
 import { getJson } from '../studyData';
 import { api as sceneApi, url as sceneUrl, type Entry } from '../scenes/model';
+import { Brand } from '../Brand';
+import { useMember } from '../identity';
 import { AccountButton } from '../Account';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
@@ -14,6 +16,7 @@ import { Setup } from './Setup';
 import './region.css';
 import './launch.css';
 type Run = {
+  public?: boolean;
   n: number;
   root?: string;
   id: string;
@@ -72,6 +75,8 @@ function Diagram({ i }: { i: number }) {
   );
 }
 export function Start() {
+  const member = useMember();
+  const [published, publish] = useState<Run[]>([]);
   const [question, type] = useState('');
   const [drag, hover] = useState(false);
   function launch(i: number) {
@@ -92,8 +97,11 @@ export function Start() {
     [tools, save] = useState<Tool[]>([]),
     [error, fail] = useState('');
   useEffect(() => {
+    getJson<Run[]>('/api/research/cases')
+      .then(publish)
+      .catch((e) => fail(e.message));
     getJson<Entry[]>(sceneApi)
-      .then((items) => setScenes(items.filter((e) => !e.builtin)))
+      .then((items) => setScenes(items.filter((e) => e.mine)))
       .catch((e) => fail(e.message));
     Promise.all([api<Run[]>(), api<Tool[]>('/tools')])
       .then(([data, list]) => {
@@ -216,23 +224,7 @@ export function Start() {
   return (
     <div className={'research rg-start' + (dark ? ' dark' : '')}>
       <header className="rs-header">
-        <div className="rs-brand">
-          <svg viewBox="0 0 40 40" aria-hidden="true" className="atlas-mark">
-            <circle cx="20" cy="20" r="14.5" stroke="currentColor" fill="none" strokeWidth="1.35" />
-            <path
-              d="M20 0 23.8 16.2 40 20 23.8 23.8 20 40 16.2 23.8 0 20 16.2 16.2Z"
-              fill="var(--panel)"
-              stroke="currentColor"
-              strokeWidth=".9"
-            />
-            <path
-              fill="currentColor"
-              d="M20 0 23.8 16.2 20 20 16.2 16.2ZM20 20 40 20 23.8 23.8ZM0 20H20L16.2 16.2ZM20 20V40L16.2 23.8Z"
-            />
-            <path fill="var(--rubric)" d="M20 0V20L16.2 16.2Z" />
-          </svg>
-          GeoCSV
-        </div>
+        <Brand />
         <nav>
           <button className="active">开始</button>
           <button onClick={() => openPlanner()}>研究规划</button>
@@ -242,10 +234,14 @@ export function Start() {
           <button onClick={() => location.assign('?studio&scenes')}>场景应用</button>
         </nav>
         <div className="rs-head-end">
+          {member.admin && <button onClick={() => location.assign('?studio&admin')}>管理后台</button>}
           <AccountButton />
           <details className="guide-home-more">
             <summary>更多</summary>
-            <a href="?legacy">经典工作台 ↗</a>
+            <div>
+              {member.canSetup && <a href="?studio&admin">设置管理员 ↗</a>}
+              <a href="?legacy">经典工作台 ↗</a>
+            </div>
           </details>
           <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
             {dark ? <Sun /> : <Moon />}
@@ -363,11 +359,25 @@ export function Start() {
                 </article>
               </button>
             </div>
+            {published.length > 0 && (
+              <div className="published-studies">
+                <h2>公开研究</h2>
+                {published.map((r) => (
+                  <a href={runUrl(r.id)} key={r.id}>
+                    <span>{r.title}</span>
+                    <small>
+                      {tasks[r.mode]} · {new Date(r.created_at).toLocaleDateString()}
+                    </small>
+                    <ArrowRight />
+                  </a>
+                ))}
+              </div>
+            )}
           </section>
           <aside>
             <section>
               <h2>
-                我的研究<button onClick={() => show(true)}>近 30 次 ↗</button>
+                我的研究<button onClick={() => show(true)}>全部 {runs.length} ↗</button>
               </h2>
               {formal.slice(0, 4).map((r) => (
                 <a key={r.id} href={runUrl(r.id)} title={tasks[r.mode]}>
@@ -391,7 +401,7 @@ export function Start() {
                   ))}
                 </details>
               )}
-              {!recent.length && <p>创建研究后会显示在这里，仅自己可见。</p>}
+              {!recent.length && <p>创建研究后会显示在这里，默认仅自己可见。</p>}
             </section>
             <section>
               <h2>
@@ -400,7 +410,9 @@ export function Start() {
               {scenes.slice(0, 3).map((item) => (
                 <a key={item.slug} href={sceneUrl(item.slug)}>
                   <b>{item.title}</b>
-                  <small>{item.count} 幅 · 仅自己可见</small>
+                  <small>
+                    {item.count} 幅 · {item.public ? '已公开' : '仅自己可见'}
+                  </small>
                 </a>
               ))}
               {!scenes.length && <p>在工作台保存发现后，可将它们编排成个人场景。</p>}
@@ -456,12 +468,14 @@ export function Start() {
           <Setup initialFiles={files} tool={typeof setup === 'object' ? setup : undefined} close={close} />
         ))}
       {archive && (
-        <Modal title="我的研究 · 仅自己可见" close={() => show(false)}>
+        <Modal title="我的研究 · 全部版本" close={() => show(false)}>
           <main className="atlas-list">
             {runs.map((r) => (
               <a key={r.id} href={runUrl(r.id)}>
                 {r.title}
-                <small>{new Date(r.created_at).toLocaleString()}</small>
+                <small>
+                  {r.public ? '已公开' : '仅自己可见'} · {new Date(r.created_at).toLocaleString()}
+                </small>
               </a>
             ))}
           </main>

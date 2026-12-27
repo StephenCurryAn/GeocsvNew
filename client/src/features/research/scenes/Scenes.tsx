@@ -17,9 +17,7 @@ export default function Scenes() {
     [error, fail] = useState(''),
     [edit, setEdit] = useState<Story | null>();
   const [filter, filterBy] = useState(q.has('mine') ? '我的场景' : '全部');
-  const visible = entries.filter(
-    (e) => filter === '全部' || (filter === '公共案例' ? e.builtin : !e.builtin),
-  );
+  const visible = entries.filter((e) => filter === '全部' || (filter === '公共案例' ? e.public : e.mine));
   const toggle = (
     <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
       {dark ? <Sun /> : <Moon />}
@@ -160,7 +158,7 @@ function Plate({ item: e, edit, index }: { item: Entry; index: number; edit: () 
       <div className="sc-number">
         <span>ATLAS {String(index + 1).padStart(2, '0')}</span>
         <span>
-          {e.builtin ? '公共案例' : '仅自己可见'} · {e.region}
+          {e.public ? '公共案例' : '仅自己可见'} · {e.region}
         </span>
       </div>
       <a
@@ -187,9 +185,9 @@ function Plate({ item: e, edit, index }: { item: Entry; index: number; edit: () 
         <footer>
           <a href={url(e.slug)}>导览 · {e.count} 幅 →</a>
           <span>{note}</span>
-          {!e.builtin && <button onClick={edit}>编辑</button>}
+          {e.mine && <button onClick={edit}>编辑</button>}
           <button onClick={() => copy()}>复制链接</button>
-          {e.builtin && <button onClick={() => copy(true)}>嵌入</button>}
+          {e.public && <button onClick={() => copy(true)}>嵌入</button>}
         </footer>
         {manual && <input readOnly onFocus={(e) => e.target.select()} value={manual} />}
       </section>
@@ -250,6 +248,7 @@ function Editor({ current, close }: { current: Story | null; close: () => void }
       <div className="sc-editor" role="dialog" aria-label="场景编辑">
         <header>
           <h2>{current ? '编辑场景' : '新建场景'}</h2>
+          {current?.public && <span>保存后转为私有，需由管理员重新公开。</span>}
           <button onClick={close}>关闭</button>
         </header>
         <div className="sc-fields">

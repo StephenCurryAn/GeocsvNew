@@ -59,11 +59,14 @@ export function AccountButton() {
       localStorage.setItem(eventKey, crypto.randomUUID());
       const url = new URL(location.href);
       if (action === 'login' || action === 'logout') {
-        url.search = url.searchParams.has('planner')
-          ? '?studio&planner'
-          : url.searchParams.has('scenes')
-            ? '?studio&scenes'
-            : '?studio';
+        url.search =
+          action === 'login' && url.searchParams.has('admin')
+            ? '?studio&admin'
+            : url.searchParams.has('planner')
+              ? '?studio&planner'
+              : url.searchParams.has('scenes')
+                ? '?studio&scenes'
+                : '?studio';
       }
       location.replace(url.href);
     } catch (e) {
@@ -107,11 +110,14 @@ export function AccountButton() {
           <h2>{member.name || title}</h2>
           <p>
             {member.name
-              ? '你的研究、场景和对话仅本人可见。修改密码后，其他设备需要重新登录。'
+              ? '研究和场景默认私有，可由管理员公开。对话仅本人可见。修改密码后，其他设备需要重新登录。'
               : mode === 'register'
                 ? '注册会保留本浏览器的游客研究和对话。已有短期对话可单独转为长期。'
                 : '登录后可在其他浏览器继续研究。游客内容不会并入已有账号，若要保留请注册新账号。'}
           </p>
+          {(member.admin || member.canSetup) && (
+            <a href="?studio&admin">{member.admin ? '管理后台' : '设置首位管理员'} ↗</a>
+          )}
           {!member.name ? (
             <label>
               用户名

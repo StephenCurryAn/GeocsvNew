@@ -3,11 +3,18 @@ import { Router, type Response } from 'express';
 import type { Pool } from 'pg';
 import { researchLocalAccess } from './access';
 import { conversations } from './conversations';
+import { management, canActivate } from './management';
 import { publicRuns } from './studies';
 
 const ddl = `
 CREATE TABLE IF NOT EXISTS geocsv_members (
  id uuid PRIMARY KEY, name text UNIQUE, secret text, created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE geocsv_members ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS geocsv_admin_log (
+ id bigserial PRIMARY KEY, actor uuid NOT NULL REFERENCES geocsv_members(id), at timestamptz NOT NULL DEFAULT now(),
+ target text NOT NULL, action text NOT NULL, details jsonb NOT NULL
 );
 CREATE TABLE IF NOT EXISTS geocsv_sessions (
  digest text PRIMARY KEY, member uuid NOT NULL REFERENCES geocsv_members(id), expires timestamptz NOT NULL
@@ -59,7 +66,7 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
       token &&
       (
         await pool.query(
-          'SELECT id,name FROM geocsv_members JOIN geocsv_sessions ON member=id WHERE digest=$1 AND expires>now()',
+          'SELECT id,name,is_admin FROM geocsv_members JOIN geocsv_sessions ON member=id WHERE digest=$1 AND expires>now() AND NOT disabled',
           [hash],
         )
       ).rows[0];
@@ -67,6 +74,7 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
     if (member) {
       res.locals.owner = member.id;
       res.locals.name = member.name;
+      res.locals.admin = member.is_admin;
       const expected = req.get('X-Research-Owner');
       if (expected && expected !== member.id)
         return res.status(401).json({ error: '账号已切换，请刷新页面' });
@@ -87,6 +95,17 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
     secure: res.req.secure,
     path: '/api/research',
   });
+  async function profile(id: string, name: string | null) {
+    const {
+      rows: [profile],
+    } = await pool.query('select is_admin as admin from geocsv_members where id=$1 and not disabled', [id]);
+    return {
+      id,
+      name,
+      admin: profile?.admin ?? false,
+      canSetup: !profile?.admin && (await canActivate(pool)),
+    };
+  }
   async function issue(res: Response, id: string, name: string | null, all = false) {
     const token = randomBytes(32).toString('hex'),
       days = 30;
@@ -99,13 +118,13 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
       ...cookieOptions(res),
       maxAge: days * 86400000,
     });
-    res.json({ id, name });
+    res.json(await profile(id, name));
   }
   r.post('/research/account/session', async (_req, res) => {
     await pool.query(
       'DELETE FROM geocsv_sessions WHERE expires<=now(); DELETE FROM geocsv_chats WHERE expires<=now()',
     );
-    if (res.locals.owner) return res.json({ id: res.locals.owner, name: res.locals.name });
+    if (res.locals.owner) return res.json(await profile(res.locals.owner, res.locals.name));
     const id = randomUUID();
     await pool.query('INSERT INTO geocsv_members(id) VALUES($1)', [id]);
     await issue(res, id, null);
@@ -149,6 +168,7 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
         ).rows[0];
         if (!(await verify(user?.secret, action === 'password' ? req.body.current : password)))
           return res.status(401).json({ error: '用户名或密码错误' });
+        if (user.disabled) return res.status(403).json({ error: '账号已停用，请联系管理员' });
         if (action === 'password') {
           await pool.query('UPDATE geocsv_members SET secret=$2 WHERE id=$1', [id, await encode(password)]);
         }
@@ -161,6 +181,7 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
       inFlight--;
     }
   });
+  r.use('/research/admin', management(pool));
   r.use('/research/chats', conversations(pool));
 
   // Guard the parent before any child handler, including the geometry cache and multipart routes.
@@ -186,10 +207,14 @@ export function accounts(pool: Pool, init: () => Promise<unknown>) {
       if (
         !builtin &&
         !(
-          await pool.query('SELECT 1 FROM geocsv_research_runs WHERE id=$1 AND owner_id=$2', [
-            id,
-            res.locals.owner,
-          ])
+          await pool.query(
+            "SELECT 1 FROM geocsv_research_runs WHERE id=$1 AND (owner_id=$2 OR ($3 AND is_public AND status='succeeded'))",
+            [
+              id,
+              res.locals.owner,
+              req.baseUrl.includes('/geometry/') && ['GET', 'HEAD'].includes(req.method),
+            ],
+          )
         ).rowCount
       )
         return res.status(404).json({ error: '研究不存在或无访问权限' });

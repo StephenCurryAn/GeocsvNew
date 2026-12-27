@@ -118,8 +118,16 @@ export default function Studio() {
     </AccountProvider>
   );
 }
+const Administration = lazy(() => import('./admin/Administration'));
+const PublicStudy = lazy(() => import('./admin/PublicStudy'));
 function StudioContent() {
   const q = new URLSearchParams(location.search);
+  if (q.has('admin'))
+    return (
+      <Suspense fallback="打开管理后台…">
+        <Administration />
+      </Suspense>
+    );
   if (q.has('planner')) return <Guide initialRunId={requested || undefined} />;
   if (q.has('scene') || q.has('scenes'))
     return (
@@ -209,6 +217,12 @@ function AnalysisStudio() {
         </section>
         {library && <Library initial={run.binding} close={() => showLibrary(false)} />}
       </div>
+    );
+  if (run.readOnly && pack)
+    return (
+      <Suspense fallback="载入公开案例…">
+        <PublicStudy pack={pack} run={run} />
+      </Suspense>
     );
   if (!pack) return <div className="rs-loading">{error || '载入潍坊街镇参考面…'}</div>;
   return (

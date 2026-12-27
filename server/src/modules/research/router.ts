@@ -1,8 +1,9 @@
+import { publicStudy } from './publication';
 import { accounts } from './accounts';
 import { publicRuns } from './studies';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
-import { sceneRouter } from './scenes';
+import { sceneRouter, sceneSchema } from './scenes';
 import { geometryHandler } from './geometry';
 import { createMoranStudy } from './moranStudy';
 import { evidenceRouter } from './evidenceRouter';
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS geocsv_research_runs (
   id uuid PRIMARY KEY, status text NOT NULL, progress integer NOT NULL DEFAULT 0,
   error text, created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz
 );
-ALTER TABLE geocsv_research_runs ADD COLUMN IF NOT EXISTS owner_id uuid;
+ALTER TABLE geocsv_research_runs ADD COLUMN IF NOT EXISTS owner_id uuid, ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS assigned_at timestamptz;
 CREATE INDEX IF NOT EXISTS research_owner_recent ON geocsv_research_runs(owner_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS geocsv_research_units (
   run_id uuid NOT NULL REFERENCES geocsv_research_runs(id), unit_code text NOT NULL,
@@ -36,7 +37,7 @@ export function createResearchRouter(pool: Pool) {
   const router = Router();
   let initialized: Promise<unknown> | undefined;
   const init = () =>
-    (initialized ??= pool.query(schema + assetSchema).catch((error) => {
+    (initialized ??= pool.query(schema + assetSchema + sceneSchema).catch((error) => {
       initialized = undefined;
       throw error;
     }));
@@ -67,7 +68,7 @@ export function createResearchRouter(pool: Pool) {
     }
     const r = runId
       ? await pool.query(
-          'SELECT * FROM geocsv_research_runs WHERE id=$1 AND (owner_id=$2 OR id=ANY($3::uuid[]))',
+          "SELECT * FROM geocsv_research_runs WHERE id=$1 AND (owner_id=$2 OR id=ANY($3::uuid[]) OR (is_public AND status='succeeded'))",
           [runId, owner, publicRuns],
         )
       : await pool.query(
@@ -96,7 +97,9 @@ export function createResearchRouter(pool: Pool) {
           ' FROM geocsv_research_units WHERE run_id=$1 ORDER BY unit_code',
         !excludeGeometry && run.binding?.reference ? [run.id, run.binding.reference] : [run.id],
       );
-      result.rows = rows.rows.map((r) => r.metrics);
+      if (run.is_public && (!owner || run.owner_id !== owner) && !publicRuns.includes(run.id))
+        Object.assign(result, publicStudy(run.binding, rows.rows));
+      else result.rows = rows.rows.map((r) => r.metrics);
       if (run.binding && excludeGeometry) result.geometryKey = run.binding.reference || run.id;
       if (run.binding && !excludeGeometry)
         result.features = rows.rows.map((r) => ({
@@ -205,6 +208,12 @@ export function createResearchRouter(pool: Pool) {
     }
   }
 
+  router.get('/research/cases', async (_req, res) => {
+    const { rows } =
+      await pool.query(`select id,coalesce(binding->>'title','潍坊市 · 城市形态') title,coalesce(binding->>'mode','compute') mode, created_at
+      from geocsv_research_runs where is_public and status='succeeded' order by created_at desc`);
+    res.json(rows);
+  });
   router.get('/research/status', researchLocalAccess, async (_req, res) => {
     try {
       const id = _req.query.id;

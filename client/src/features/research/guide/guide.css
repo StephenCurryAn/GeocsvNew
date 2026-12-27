@@ -7,7 +7,7 @@
 .guide-small summary {
   cursor: pointer;
 }
-.guide-home-more[open] a {
+.guide-home-more[open] > div {
   position: absolute;
   top: 26px;
   right: 0;
@@ -17,7 +17,16 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
-  padding: 9px 12px;
+  display: grid;
+  overflow: hidden;
+}
+.guide-home-more[open] a {
+  display: block;
+  margin: 0;
+  padding: 9px 14px;
+}
+.guide-home-more[open] a:hover {
+  background: var(--hover);
 }
 .guide-small {
   color: var(--secondary);

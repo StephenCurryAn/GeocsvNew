@@ -308,9 +308,9 @@ export default function Player({ app, dark, toggle }: { app: Story; dark: boolea
                     rel="noreferrer"
                     href={current.c === c ? review(app, i) : undefined}
                   >
-                    工作台复核 ↗
+                    {!app.builtin && !app.mine ? '查看公开案例 ↗' : '工作台复核 ↗'}
                   </a>
-                  {(b || current.alt) && (
+                  {(app.builtin || app.mine) && (b || current.alt) && (
                     <a
                       target="_blank"
                       rel="noreferrer"

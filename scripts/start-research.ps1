@@ -29,6 +29,7 @@ if (!$env:RESEARCH_BGE_DIR -and (Test-Path -LiteralPath $previousModel)) {
     $env:RESEARCH_BGE_DIR = (Resolve-Path -LiteralPath $previousModel).Path
 }
 $node = (Get-Command node).Source
+$providedSetup = $env:RESEARCH_ADMIN_SETUP_CODE
 Push-Location $root
 try {
     if (Get-NetTCPConnection -State Listen -LocalPort 3022,5182 -ErrorAction SilentlyContinue) {
@@ -51,7 +52,19 @@ try {
     docker compose -f compose.yaml -f compose.research.yaml up -d --wait research-db
     if ($LASTEXITCODE) { throw 'Start Docker Desktop and check the database' }
     New-Item -ItemType Directory -Force -Path .tmp | Out-Null
+    # Provision a local, single-use bootstrap secret outside the web root.
+    if (!$providedSetup) {
+        $setupFile = Join-Path $root '.tmp\admin-setup.txt'
+        if (!(Test-Path -LiteralPath $setupFile)) {
+            $bytes = New-Object byte[] 32
+            $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+            [IO.File]::WriteAllText($setupFile, [BitConverter]::ToString($bytes).Replace('-', ''))
+        }
+        $env:RESEARCH_ADMIN_SETUP_CODE = [IO.File]::ReadAllText($setupFile).Trim()
+    }
     $api = Start-Process -FilePath $node -ArgumentList '-r','ts-node/register','src/index.ts' -WorkingDirectory "$root\server" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\express.log" -RedirectStandardError "$root\.tmp\express.err" -PassThru
+    Remove-Item Env:RESEARCH_ADMIN_SETUP_CODE -ErrorAction SilentlyContinue
     $web = Start-Process -FilePath $node -ArgumentList 'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','5182','--strictPort' -WorkingDirectory "$root\client" -WindowStyle Hidden -RedirectStandardOutput "$root\.tmp\vite.log" -RedirectStandardError "$root\.tmp\vite.err" -PassThru
     Write-Output "API PID $($api.Id), web PID $($web.Id)"
     foreach ($attempt in 1..50) {
@@ -63,4 +76,7 @@ try {
         } catch { continue }
     }
     throw 'Service startup timed out. See .tmp logs.'
-} finally { Pop-Location }
+} finally {
+    $env:RESEARCH_ADMIN_SETUP_CODE = $providedSetup
+    Pop-Location
+}

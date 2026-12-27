@@ -372,3 +372,22 @@
     min-height: 51px;
   }
 }
+
+.published-studies {
+  margin-top: 28px;
+}
+.published-studies a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--accent);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+.published-studies span {
+  flex: 1;
+}
+.published-studies small {
+  font-size: 13px;
+}

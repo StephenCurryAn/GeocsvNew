@@ -4,10 +4,10 @@ import type { Pool } from 'pg';
 import { researchLocalAccess } from './access';
 import { installStudies } from './studies';
 
-const ddl = `CREATE TABLE IF NOT EXISTS geocsv_story_apps(
+export const sceneSchema = `CREATE TABLE IF NOT EXISTS geocsv_story_apps(
  slug text PRIMARY KEY, title text NOT NULL, region text NOT NULL, chapters jsonb NOT NULL,
  builtin boolean NOT NULL DEFAULT false, revision integer NOT NULL DEFAULT 1, updated timestamptz NOT NULL DEFAULT now()
-); ALTER TABLE geocsv_story_apps ADD COLUMN IF NOT EXISTS owner_id uuid`;
+); ALTER TABLE geocsv_story_apps ADD COLUMN IF NOT EXISTS owner_id uuid, ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false;`;
 const label = (v: unknown, n: number) => {
   if (typeof v !== 'string' || !v.trim() || v.length > n) throw Error('请检查标题、区域与结论的长度');
   return v.trim();
@@ -18,7 +18,6 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
   let startup: Promise<void> | undefined;
   async function prepare() {
     await init();
-    await pool.query(ddl);
     const {
       rows: [schema],
     } = await pool.query(
@@ -40,10 +39,10 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
   });
   r.get(root, async (_req, res) => {
     const { rows } = await pool.query(
-      `select slug,title,region,builtin,revision,updated,jsonb_array_length(chapters) as count,
+      `select slug,title,region,builtin,revision,updated,(builtin or is_public) as public,coalesce(owner_id=$1,false) as mine,jsonb_array_length(chapters) as count,
  chapters->0->'snapshot'->>'run' as run,chapters->0->'snapshot'->'view' as view,chapters->0->'snapshot'->>'topicKey' as topic,
  (select max((chapter->'snapshot'->>'n')::int) from jsonb_array_elements(chapters) chapter) as n
- from geocsv_story_apps where builtin or owner_id=$1 order by builtin desc, updated desc`,
+ from geocsv_story_apps where builtin or is_public or owner_id=$1 order by builtin desc, updated desc`,
       [res.locals.owner],
     );
     res.json(rows);
@@ -66,7 +65,7 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
     const {
       rows: [item],
     } = await pool.query(
-      'select slug,title,region,chapters,builtin,revision,updated from geocsv_story_apps where slug=$1 and (builtin or owner_id=$2)',
+      'select slug,title,region,chapters,builtin,revision,updated,(builtin or is_public) as public,coalesce(owner_id=$2,false) as mine from geocsv_story_apps where slug=$1 and (builtin or is_public or owner_id=$2)',
       [req.params.slug, res.locals.owner],
     );
     if (!item) {
@@ -118,7 +117,7 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
       const args = [slug || randomUUID(), title, region, JSON.stringify(items), res.locals.owner];
       const result = slug
         ? await pool.query(
-            'update geocsv_story_apps set title=$2,region=$3,chapters=$4,revision=revision+1,updated=now() where slug=$1 and revision=$6 and owner_id=$5 and not builtin returning slug,revision',
+            'update geocsv_story_apps set title=$2,region=$3,chapters=$4,is_public=false,revision=revision+1,updated=now() where slug=$1 and revision=$6 and owner_id=$5 and not builtin returning slug,revision',
             [...args, revision],
           )
         : await pool.query(
