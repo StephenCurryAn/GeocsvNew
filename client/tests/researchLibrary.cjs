@@ -5,7 +5,7 @@ const path = require('node:path'),
   fs = require('node:fs');
 const folder = path.resolve(__dirname, '../../.tmp/fixture');
 const docs = path.resolve(__dirname, '../../docs/sessions/11-dataset-library');
-const home = 'http://127.0.0.1:5173/?studio';
+const home = process.env.RESEARCH_URL || 'http://127.0.0.1:5173/?studio&example';
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
   const p = await browser.newPage({ viewport: { width: 1536, height: 960 }, deviceScaleFactor: 1.25 });
@@ -68,7 +68,7 @@ async function main() {
     assert.match(await p.locator('.rs-readout').innerText(), /2020/);
     await shot('atlas');
     await p.getByTitle('返回分析').click();
-    await btn('导入数据');
+    await p.getByTitle('添加数据').click();
     await settle();
     await shot('library');
     const inputs = ['boundary.geojson', 'roads.geojson', '2018.tif', '2020.tif', '2023.tif'].map((file) => ({
@@ -87,7 +87,10 @@ async function main() {
       await bind(['基期栅格', '中期栅格', '末期栅格'][i], '示例-' + year);
     await p.getByLabel('研究区名称').fill('示例县 · 模拟数据');
     assert.equal(await p.getByLabel('唯一编码').inputValue(), 'id');
-    await btn('确认并计算');
+    await btn('预览重算范围');
+    await p.locator('.measure-review input[type=checkbox]').check();
+    await btn('确认启动重算');
+    await p.getByText('打开此版本').click({ timeout: 90000 });
     const a = await result();
     assert.equal(a.rows.length, 2);
     assert.deepEqual(
@@ -105,7 +108,7 @@ async function main() {
     await p.reload();
     await matrix();
     assert.match(await p.locator('.rs-title').innerText(), /示例县/);
-    await btn('导入数据');
+    await p.getByTitle('添加数据').click();
     await settle();
     const csv = '区号,base,edge,road,junction,distance,shareChange\nB,25,8,1,2,4,-4\nA,10,7,8,2,3,6\n';
     const file = { name: '示例-城市指标.csv', buffer: Buffer.from(csv), mimeType: 'text/csv' };
@@ -137,19 +140,20 @@ async function main() {
       data: { binding: { ...joined.binding, digests: {} } },
     });
     assert.equal(mismatch.status(), 400);
-    const wrongType = await p.request.post(new URL('/api/research/run', home).href, {
+    const wrongType = await p.request.post(new URL('/api/research/run/preview', home).href, {
       data: { binding: { ...a.binding, boundary: a.binding.roads } },
     });
     assert.equal(wrongType.status(), 400);
-    const date = await p.request.post(new URL('/api/research/run', home).href, {
+    const date = await p.request.post(new URL('/api/research/run/preview', home).href, {
       data: { binding: { ...a.binding, years: [2020, 2018, 2023] } },
     });
     assert.equal(date.status(), 400);
-    await btn('导入数据');
+    await p.getByTitle('添加数据').click();
     await settle();
     await btn('运行记录');
     await p.locator('.lib-history a').filter({ hasText: '示例县' }).first().click();
-    await p.waitForURL('**/*' + a.runId);
+    await p.waitForURL('**/*' + a.runId + '&receipt');
+    await p.getByText('打开此版本').click();
     await matrix();
     assert.equal(errors.length, 0, errors.join('\n'));
     console.log(

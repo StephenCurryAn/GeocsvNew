@@ -106,9 +106,17 @@ test(
     assert.ok(run.some((x) => x.id === created.runId));
     const read = await (await fetch(base + '/' + created.runId + '/records?limit=50')).json();
     assert.equal(read.total, 6);
-    assert.ok(read.items.some((x) => x.matchStatus === 'duplicate'));
-    assert.ok(read.items.some((x) => x.matchStatus === 'ambiguous'));
-    assert.ok(read.items.some((x) => x.matchStatus === 'outside'));
+    assert.deepEqual(
+      read.items.map(({ pointId, matchStatus, unitCode }) => [pointId, matchStatus, unitCode]),
+      [
+        ['p1', 'matched', 'a'],
+        ['p2', 'matched', 'a'],
+        ['p2', 'duplicate', 'a'],
+        ['edge', 'ambiguous', null],
+        ['outside', 'outside', null],
+        ['p3', 'matched', 'b'],
+      ],
+    );
     assert.ok(read.items.every((x) => Number.isFinite(x.x) && Number.isFinite(x.y)));
     const byCode = await (await fetch(base + '/' + created.runId + '/records?code=a')).json();
     assert.ok(byCode.items.length > 0);

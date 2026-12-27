@@ -2,7 +2,11 @@ import type { Pack, Unit } from './pivot';
 import type { Binding } from './Library';
 export type Run = {
   readOnly?: boolean;
-  status: 'idle' | 'running' | 'failed' | 'succeeded';
+  status: 'idle' | 'running' | 'failed' | 'succeeded' | 'cancelled';
+  canCancel?: boolean;
+  phase?: 'computing' | 'committing' | 'cancelling';
+  createdAt?: string;
+  completedAt?: string;
   progress: number;
   rows?: Unit[];
   binding?: Binding;

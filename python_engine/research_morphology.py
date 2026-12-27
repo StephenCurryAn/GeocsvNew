@@ -115,6 +115,9 @@ if __name__ == "__main__":
         if len(sys.argv) == 3 and sys.argv[1] == "--inspect":
             from research_bound import inspect
             print(json.dumps(inspect(sys.argv[2]), ensure_ascii=False))
+        elif 3 <= len(sys.argv) <= 5 and sys.argv[1] == "--inspect-grids":
+            from research_bound import inspect
+            print(json.dumps([inspect(file) for file in sys.argv[2:]], ensure_ascii=False))
         elif sys.argv[1:] == ["--bound"]:
             from research_bound import run
             progress(2)

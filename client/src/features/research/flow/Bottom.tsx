@@ -60,6 +60,9 @@ export function Bottom({
       .map((f) => ({
         field: f.key as keyof typeof builtins,
         headerName: [f.label, f.unit].filter(Boolean).join(' · '),
+        ...(!regional && f.unit
+          ? { width: 200, wrapHeaderText: true, autoHeaderHeight: true, headerTooltip: f.label + ' · ' + f.unit }
+          : {}),
         valueFormatter: ({ value }: { value: unknown }) =>
           typeof value === 'number'
             ? value.toLocaleString('zh-CN', { maximumFractionDigits: / p$/.test(f.label) ? 5 : 3 })

@@ -1,8 +1,8 @@
-// Opt-in browser acceptance. Requires running local services and writes a new research run.
+// Preview only by default. RESEARCH_FULL_MORPHOLOGY=1 runs the full local dataset and writes a private version.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const target = process.env.RESEARCH_URL || 'http://127.0.0.1:5173/?studio';
+const target = process.env.RESEARCH_URL || 'http://127.0.0.1:5173/?studio&example';
 const expected = require('../public/research/units.json');
 const screenshots = path.resolve(__dirname, '../../docs/sessions/11-dataset-library');
 
@@ -36,14 +36,25 @@ async function main() {
     await p.goto(target, { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.rs-matrix');
     await btn('运行形态测度');
+    await btn('配置数据与重算范围');
+    await btn('预览重算范围');
+    assert.ok(await p.getByRole('button', { name: '确认启动重算' }).isDisabled());
+    if (process.env.RESEARCH_FULL_MORPHOLOGY !== '1') {
+      await btn('返回修改');
+      console.log('Preview only. No calculation requested.');
+      return;
+    }
+    await p.locator('.measure-review input[type=checkbox]').check();
     const start = p.waitForResponse((r) => r.url().endsWith('/api/research/run'));
     const begin = Date.now();
-    await btn('载入数据并重算六项指标');
+    await btn('确认启动重算');
     const run = await (await start).json();
     assert.equal(run.status, 'running');
-    await p.locator('.rs-state').filter({ hasText: '计算中' }).waitFor();
+    await p.getByText('打开此版本').click({ timeout: 150000 });
     await p.locator('.rs-state').filter({ hasText: '实算结果' }).waitFor({ timeout: 150000 });
-    const result = await (await p.request.get(new URL('/api/research/status', target).href)).json();
+    const result = await (
+      await p.request.get(new URL('/api/research/status?id=' + run.runId, target).href)
+    ).json();
     assert.equal(result.runId, run.runId);
     assert.equal(result.rows.length, 122);
     for (const row of expected.rows) {

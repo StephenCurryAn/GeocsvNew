@@ -1,0 +1,206 @@
+.measure-review {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.research.measure-receipt {
+  overflow: auto;
+  background: var(--panel);
+  padding: clamp(18px, 5vw, 68px) 20px;
+}
+.measure-copy {
+  max-width: 790px;
+  width: 100%;
+  margin-inline: auto;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.measure-review .measure-copy {
+  padding: 16px 28px 22px;
+  flex: 1;
+}
+.measure-copy > small {
+  color: var(--accent);
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+.measure-copy :is(h1, h2, h3) {
+  font-family: var(--font-atlas-serif);
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 7px 0 12px;
+  color: var(--ink);
+}
+.measure-copy :is(h1, h2) {
+  font-size: clamp(22px, 3vw, 29px);
+}
+.measure-copy h3 {
+  font-size: 18px;
+  margin-top: 18px;
+}
+.measure-copy p {
+  color: var(--secondary);
+  margin: 6px 0;
+}
+.measure-copy b {
+  font-weight: 550;
+  color: var(--ink);
+}
+.measure-copy .measure-note {
+  padding: 9px 14px;
+  border-left: 2px solid var(--accent);
+  background: var(--inset);
+  color: var(--ink);
+  margin-block: 15px;
+}
+.measure-copy code,
+.lib-history code {
+  font: 12px var(--mono);
+  color: var(--accent);
+}
+.measure-inputs {
+  border-block: 1px solid var(--border);
+  margin: 14px 0;
+}
+.measure-inputs > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+}
+.measure-inputs > div + div {
+  border-top: 1px solid var(--border);
+}
+.measure-inputs small {
+  display: block;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+.measure-inputs > div > span:last-child {
+  font: 12px var(--mono);
+}
+.measure-copy summary,
+.measure-copy a,
+.measure-review a {
+  color: var(--accent);
+  cursor: pointer;
+}
+.measure-copy progress {
+  width: 100%;
+  accent-color: var(--deep);
+  height: 9px;
+}
+.measure-review footer,
+.measure-copy nav {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 15px 0;
+  margin-top: 15px;
+}
+.measure-review footer {
+  padding: 16px 26px;
+  margin: 0;
+}
+.measure-review footer label {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.measure-review input {
+  accent-color: var(--deep);
+}
+.measure-copy [role='alert'] {
+  color: var(--rubric);
+}
+.measure-review footer p {
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.research .measure-review button,
+.research .measure-copy :is(button, nav a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  height: auto;
+  width: auto;
+  font-size: 13px;
+}
+.research .measure-review button.rs-primary,
+.research .measure-copy nav a.rs-primary {
+  background: var(--deep);
+  color: #fff;
+}
+@media (max-width: 660px) {
+  .measure-review .measure-copy {
+    padding: 15px;
+  }
+  .measure-review footer {
+    padding: 12px 15px;
+  }
+  .measure-review footer label {
+    width: 100%;
+  }
+  .measure-inputs > div {
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    font-size: 12px;
+  }
+  .lib-history a {
+    flex-wrap: wrap;
+    word-break: break-word;
+  }
+  .lib-history small {
+    margin-left: 0;
+  }
+}
+
+.measure-review .measure-copy {
+  scrollbar-width: thin;
+}
+.measure-review .measure-copy::-webkit-scrollbar {
+  width: 7px;
+}
+.measure-review .measure-copy::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 6px;
+}
+
+.lib:has(.measure-review) {
+  height: min(940px, calc(100dvh - 32px));
+}
+.rs-state a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.measure-copy .measure-note[data-failed='true'] {
+  border-left-color: var(--rubric);
+}
+.measure-copy progress {
+  appearance: none;
+  border: 0;
+  background: var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.measure-copy progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.measure-copy progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.research.measure-receipt .measure-copy p:not(.measure-note) {
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 6px 0;
+}

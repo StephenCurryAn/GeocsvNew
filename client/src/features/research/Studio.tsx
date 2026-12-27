@@ -1,4 +1,9 @@
-import { formInputs, roadVintage } from '../../../../server/src/modules/research/shared/formArchive.ts';
+import { MeasurementReceipt } from './MeasurementReceipt';
+import {
+  formExample,
+  formInputs,
+  roadVintage,
+} from '../../../../server/src/modules/research/shared/formArchive.ts';
 import { ArchiveFlow } from './ArchiveFlow';
 import { selectionLabel, studyPeriod } from './studyScope';
 import './studyScope.css';
@@ -106,14 +111,10 @@ const descriptions = [
 ];
 const tabs = ['交叉透视', '街镇明细', '分析流程'];
 const blank: Run = { status: 'idle', progress: 0 };
-async function requestRun(start = false, id = requested): Promise<Run> {
+async function requestRun(): Promise<Run> {
   const response = await fetch(
-    '/api/research/' +
-      (start ? 'run' : id ? 'status?excludeGeometry=1&id=' + encodeURIComponent(id) : 'status'),
-    {
-      method: start ? 'POST' : 'GET',
-      cache: 'no-store',
-    },
+    '/api/research/status' + (requested ? '?excludeGeometry=1&id=' + encodeURIComponent(requested) : ''),
+    { cache: 'no-store' },
   );
   const json = await response.json();
   if (!response.ok) throw Error(json.error || '计算服务暂不可用');
@@ -136,6 +137,7 @@ function StudioContent() {
         <Administration />
       </Suspense>
     );
+  if (requested && q.has('receipt')) return <MeasurementReceipt id={requested} />;
   if (q.has('planner')) return <Guide initialRunId={requested || undefined} />;
   if (q.has('scene') || q.has('scenes'))
     return (
@@ -169,13 +171,13 @@ function AnalysisStudio() {
   const [review, restoreReview] = useState<Shot>();
   const pollKey = requested || run.runId;
   useEffect(() => {
-    if (publicExample && !pollKey) return;
+    if (publicExample) return;
     let closed = false,
       timer: number;
     async function poll() {
       try {
         const ready = requested ? await warmed(requested) : undefined;
-        const next = ready?.run ?? (await requestRun(false, publicExample ? pollKey : undefined));
+        const next = ready?.run ?? (await requestRun());
         if (closed) return;
         if (requested && next.status === 'succeeded') {
           const query = new URLSearchParams(location.search);
@@ -188,7 +190,7 @@ function AnalysisStudio() {
           setPack(data);
         }
         status(next);
-        if (next.status === 'running') timer = window.setTimeout(poll, 1000);
+        if (next.status === 'running' && !next.binding?.measurement) timer = window.setTimeout(poll, 1000);
       } catch (e) {
         if (!closed)
           status({
@@ -204,6 +206,14 @@ function AnalysisStudio() {
       clearTimeout(timer);
     };
   }, [pollKey]);
+  if (
+    requested &&
+    !pack &&
+    (run.binding?.measurement ||
+      run.status === 'cancelled' ||
+      (run.runId && !run.binding && run.status === 'failed'))
+  )
+    return <MeasurementReceipt id={requested} />;
   if (requested && !pack)
     return (
       <div className={'research rs-wait' + (dark ? ' dark' : '')}>
@@ -234,33 +244,10 @@ function AnalysisStudio() {
       </Suspense>
     );
   if (!pack) return <div className="rs-loading">{error || '载入潍坊街镇参考面…'}</div>;
-  return (
-    <Workspace
-      review={review}
-      seed={pack}
-      run={run}
-      start={async () => {
-        try {
-          status(await requestRun(true));
-        } catch (e) {
-          status({ status: 'failed', progress: 0, error: String(e) });
-        }
-      }}
-    />
-  );
+  return <Workspace review={review} seed={pack} run={run} />;
 }
 
-function Workspace({
-  seed,
-  run,
-  start,
-  review,
-}: {
-  review?: Shot;
-  seed: Pack;
-  run: Run;
-  start: () => Promise<void>;
-}) {
+function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run }) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [toast, holder] = message.useMessage();
   const numeric = run.binding?.fields?.filter((f) => f.type === 'number') ?? [];
@@ -592,21 +579,6 @@ function Workspace({
     openB(true);
     setTab(0);
   };
-  const calculate = () => {
-    if (requested && !binding) {
-      location.assign('?studio&example');
-      return;
-    }
-    if (binding) {
-      open('数据集库');
-      return;
-    }
-    restore(undefined);
-    open('');
-    rememberBranch(undefined);
-    setScope(undefined);
-    void start();
-  };
   const planControls = (
     <div className="rs-seg">
       {([3, 4] as const).map((k) => (
@@ -630,6 +602,8 @@ function Workspace({
               ? '挂接结果'
               : '实算结果'
           : '指标快照';
+  const receiptUrl =
+    flowId && (binding?.measurement || !binding) ? '?studio&run=' + flowId + '&receipt' : undefined;
   const layers =
     left && !immersive ? (
       <aside className="rs-left rs-scroll">
@@ -959,7 +933,13 @@ function Workspace({
             </button>
             <span className="rs-state">
               <i />
-              {progress}
+              {receiptUrl && !snapshot ? (
+                <a href={receiptUrl} title="查看本次运行状态与结果">
+                  {progress} · {flowId?.slice(0, 8)}
+                </a>
+              ) : (
+                progress
+              )}
             </span>
             <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
               {dark ? <Sun /> : <Moon />}
@@ -1310,7 +1290,13 @@ function Workspace({
             </>
           )}
         </div>
-        {drawer === '数据集库' && <Library initial={region ? undefined : binding} close={() => open('')} />}
+        {drawer === '数据集库' && (
+          <Library
+            parent={flowId || (publicExample ? formExample : undefined)}
+            initial={region ? undefined : binding}
+            close={() => open('')}
+          />
+        )}
         {flowId && drawer === '事件挂接' && (
           <EventJoin fields={binding?.fields ?? []} id={flowId} close={() => open('')} />
         )}
@@ -1404,12 +1390,14 @@ function Workspace({
                       </small>
                     </div>
                   ))}
-              <button disabled={running} onClick={calculate}>
-                {running ? progress : binding ? '重新绑定输入' : '载入数据并重算六项指标'}
+              <button disabled={running} onClick={() => open('数据集库')}>
+                {running ? progress : '配置数据与重算范围'}
               </button>
               <p>
-                从本机数据目录读取。重算完成后结果写入 PostGIS，按街镇代码与地图关联。当前查看版本 {runRef}。
+                先选择数据，再预览范围和负载。只有明确确认后才会创建私有版本，不会覆盖当前结果。当前版本{' '}
+                {runRef}。
               </p>
+              {receiptUrl && <a href={receiptUrl}>查看本次运行状态与结果</a>}
               {metrics.map((m) => (
                 <div key={m}>
                   <h4>{fields[m].join(' · ')}</h4>
@@ -1456,7 +1444,8 @@ function Workspace({
                 <>
                   <p>
                     土地覆被采用 Impact Observatory / Microsoft / Esri 年度 10 m
-                    产品的三期共同有效像元，剔除类别 0 与 10，类别 7 为建成。覆盖不足 95% 记缺测。
+                    产品的三期共同有效像元，剔除类别 0 与 10，类别 7 为建成。历史快照中覆盖不足 95%
+                    记为缺测。新测度遇到任一单元覆盖不足 95% 会停止，保留原版本。
                   </p>
                   <p>参考面由 2026.06 整理版村居边界汇总，仅用于研究定位。</p>
                 </>

@@ -21,6 +21,9 @@ type Metadata = {
   bounds?: number[];
   crs?: string;
   resolution?: number;
+  metricGrid?: boolean;
+  grid?: number[];
+  bands?: number;
   width?: number;
   height?: number;
   sample?: Record<string, string>[];
@@ -32,6 +35,7 @@ type Asset = Metadata & {
   digest: string;
   bytes: number;
   builtin?: boolean;
+  sourceFiles?: string[];
   year?: number;
 };
 const directory = path.resolve(process.env.RESEARCH_ASSETS || '../.research-assets');
@@ -90,6 +94,7 @@ async function builtins() {
               id,
               name,
               builtin: true,
+              sourceFiles: files,
               version: 1,
               digest,
               year,
@@ -133,6 +138,8 @@ export function vector(text: string): Metadata {
   const polygon = ['Polygon', 'MultiPolygon'],
     line = ['LineString', 'MultiLineString'];
   const boundary = polygon.includes(obj.features[0]?.geometry?.type);
+  if (obj.crs && !/(?:^|[:/])(?:4326|CRS84)$/i.test(String(obj.crs.properties?.name ?? '')))
+    throw Error('请将 GeoJSON 从声明的坐标系重投影到 WGS84（EPSG:4326），按经度、纬度顺序导出。');
   const fields = new Set<string>();
   for (const feature of obj.features) {
     if (
@@ -268,10 +275,25 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     try {
       await init();
       const runs = await pool.query(
-        `SELECT id, binding, status, progress, created_at AS date FROM geocsv_research_runs WHERE binding IS NOT NULL AND owner_id=$1 ORDER BY created_at DESC LIMIT 40`,
+        `SELECT id, binding, status, progress, created_at AS date FROM geocsv_research_runs WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 80`,
         [res.locals.owner],
       );
-      res.json({ assets: await catalog(pool, res.locals.owner), runs: runs.rows });
+      res.json({
+        assets: await catalog(pool, res.locals.owner),
+        runs: runs.rows.map((r) =>
+          r.binding
+            ? r
+            : {
+                ...r,
+                legacy: true,
+                binding: {
+                  mode: 'compute',
+                  title: '潍坊 · 内置形态测度（历史版本）',
+                  years: formInputs.years,
+                },
+              },
+        ),
+      });
     } catch {
       res.status(500).json({ error: '无法读取本地研究库' });
     }
@@ -378,7 +400,11 @@ async function resolver(pool: Pool, owner: string, digests?: Record<string, stri
     if (digests && digests[id] !== a.digest) throw Error('数据版本已变更，请刷新后重新确认');
     refs.push({ id: a.id, name: a.name, digest: a.digest, version: a.version, year: a.year });
     if (a.builtin) return { a, file: '' };
-    const row = await pool.query('SELECT filename FROM geocsv_workspace_assets WHERE id=$1', [a.id]);
+    const row = await pool.query('SELECT filename FROM geocsv_workspace_assets WHERE id=$1 AND owner_id=$2', [
+      a.id,
+      owner,
+    ]);
+    if (!row.rowCount) throw Error('数据已不可用，请刷新后重新确认');
     const file = path.join(directory, row.rows[0].filename);
     if ((await hashFile([file])) !== a.digest) throw Error('文件发生变化，请重新导入');
     return { a, file };
@@ -523,8 +549,53 @@ export async function bind(pool: Pool, b: any, owner: string) {
       );
     files.push(r);
   }
+  // Resolve the actual selected year, including mixed sets of built-in and uploaded grids.
+  for (const r of files)
+    if (r.a.builtin) r.file = path.resolve(root(), '.raster', '50S_' + r.a.year + '.tif');
+  const missing = files.filter((r) => !r.a.grid);
+  if (missing.length) {
+    try {
+      const { stdout } = await promisify(execFile)(
+        process.env.MORPH_PYTHON || 'python',
+        [
+          '-B',
+          path.resolve('../python_engine/research_morphology.py'),
+          '--inspect-grids',
+          ...missing.map((r) => r.file),
+        ],
+        { timeout: 30000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } },
+      );
+      const headers = JSON.parse(stdout);
+      missing.forEach((r, i) => {
+        r.a = { ...r.a, ...headers[i] };
+      });
+    } catch {
+      throw Error('无法读取三期 GeoTIFF 的网格信息，请检查文件、投影和本机 Python 环境。');
+    }
+  }
+  if (boundary.a.builtin) {
+    const features = await boundaryFeatures('');
+    boundary.a = {
+      ...boundary.a,
+      count: features.length,
+      bounds: bbox({ type: 'FeatureCollection', features }, { recompute: true }),
+    };
+  }
   if (files.some(({ a }) => a.crs !== files[0].a.crs || a.resolution !== files[0].a.resolution))
     throw Error('三期覆被的坐标系和分辨率须相同');
+  for (const { a } of files) {
+    if (a.metricGrid === false || (a.bands != null && a.bands !== 1))
+      throw Error(a.name + ' 需要单波段、无旋转、以米为单位的正方形投影网格，请重投影并按最近邻对齐。');
+    const first = files[0].a;
+    if (
+      a.grid &&
+      first.grid &&
+      (a.width !== first.width ||
+        a.height !== first.height ||
+        JSON.stringify(a.grid) !== JSON.stringify(first.grid))
+    )
+      throw Error('三期栅格须使用相同范围和原点，请用最近邻重采样对齐分类网格。');
+  }
   const roads = await resolve(b.roads, 'roads');
   const bounds = boundary.a.bounds;
   if (
@@ -538,7 +609,7 @@ export async function bind(pool: Pool, b: any, owner: string) {
           a.bounds[3] < bounds[1]),
     )
   )
-    throw Error('边界与路网或覆被范围不相交，请检查研究区');
+    throw Error('边界与路网或覆被范围不相交，请核对经纬度顺序和覆盖范围，换用同一研究区的数据。');
   const major = roads.file ? check(roads.a, b.major) : undefined;
   if (
     !Number.isInteger(b.built) ||
@@ -563,9 +634,24 @@ export async function bind(pool: Pool, b: any, owner: string) {
   const worker = {
     boundary: boundary.file ? { path: boundary.file, ...names } : undefined,
     roads: roads.file ? { path: roads.file, major } : undefined,
-    rasters: files.map((x) => x.file || null),
+    rasters: files.map((x) => x.file),
     built: b.built,
     excluded: b.excluded,
   };
-  return { binding, worker, expected: boundary.a.count! };
+  const sources = [boundary, ...files, roads].map(({ a }) => ({
+    id: a.id,
+    name: a.name,
+    version: a.version,
+    builtin: !!a.builtin,
+    sourceFiles: a.sourceFiles,
+    year: a.year,
+    bytes: a.bytes,
+    bounds: a.bounds,
+    crs: a.crs,
+    resolution: a.resolution,
+    count: a.count,
+    width: a.width,
+    height: a.height,
+  }));
+  return { binding, worker, expected: boundary.a.count!, sources };
 }

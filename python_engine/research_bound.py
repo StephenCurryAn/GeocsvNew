@@ -36,7 +36,11 @@ def inspect(path):
             if not ds.crs:
                 raise ValueError("栅格缺少坐标系")
             bounds = transform_bounds(ds.crs, "EPSG:4326", *ds.bounds, densify_pts=21)
+            crs = CRS.from_user_input(ds.crs)
+            metric = (crs.is_projected and all(abs(a.unit_conversion_factor - 1) <= 1e-8 for a in crs.axis_info[:2])
+                      and not ds.transform.b and not ds.transform.d and ds.res[0] == ds.res[1])
             return dict(crs=ds.crs.to_string(), width=ds.width, height=ds.height,
+                        metricGrid=metric, grid=list(ds.transform)[:6],
                         resolution=float(abs(ds.res[0])), bounds=list(bounds),
                         bands=ds.count, dtype=ds.dtypes[0], nodata=ds.nodata
                         if ds.nodata is not None and math.isfinite(ds.nodata) else None)
@@ -46,6 +50,8 @@ def features(path, types):
     p = local_file(path, {".geojson", ".json"})
     with p.open(encoding="utf-8-sig") as f:
         obj = json.load(f)
+    if obj.get("crs") and not str(obj["crs"].get("properties", {}).get("name", "")).upper().endswith(("4326", "CRS84")):
+        raise ValueError("矢量坐标系须为 WGS84 经纬度，请先重投影")
     if obj.get("type") != "FeatureCollection" or not isinstance(obj.get("features"), list):
         raise ValueError("矢量须为 WGS84 GeoJSON 要素集合")
     out = []
@@ -80,6 +86,7 @@ def run(config):
                  if r["level"] == "town"]
     else:
         units = features(boundary["path"], {"Polygon", "MultiPolygon"})
+    print(json.dumps({"progress": 5}), flush=True)
     default_roads = not roads
     if default_roads:
         roads = dict(major="major")
@@ -91,6 +98,7 @@ def run(config):
                     road_features.append((sh.LineString(xy), {"major": major, "near": near}))
     else:
         road_features = features(roads["path"], {"LineString", "MultiLineString"})
+    print(json.dumps({"progress": 10}), flush=True)
     if not paths:
         paths = [None, None, None]
     if len(paths) != 3:
@@ -107,6 +115,8 @@ def run(config):
     major_key = roads["major"]
     if any(major_key not in p for _, p in road_features):
         raise ValueError("道路缺少国省道标识字段")
+    if not default_roads and any(p[major_key] not in (True, False, 0, 1, "0", "1") for _, p in road_features):
+        raise ValueError("道路国省道标识含缺失或无效值，请使用 1/0 或 true/false")
     major_features = [g for g, p in road_features if p[major_key] in (True, 1, "1")]
     if not major_features:
         raise ValueError("道路缺少标记为国省道的线段")
@@ -131,6 +141,7 @@ def run(config):
         def project(g):
             return sh.transform(g, transform, interleaved=False)
 
+        print(json.dumps({"progress": 15}), flush=True)
         road_geoms = np.array([project(g) for g, p in road_features if not default_roads or p["near"]], dtype=object)
         major = np.array([project(g) for g in major_features], dtype=object)
         streets, highways = sh.STRtree(road_geoms), sh.STRtree(major)
@@ -151,6 +162,7 @@ def run(config):
             nodes = sh.STRtree(project(sh.points(read_gzip(root / ".raster/pivot/nodes.json.gz"))))
         else:
             nodes = sh.STRtree([sh.Point(k) for k, v in neighbors.items() if len(v) >= 3])
+        print(json.dumps({"progress": 20}), flush=True)
         matched_length = 0.0
         result = []
         for i, (original, props) in enumerate(units):
@@ -168,7 +180,7 @@ def run(config):
             try:
                 win = geometry_window(ds, [g])
             except Exception as exc:
-                raise ValueError("街镇不在栅格覆盖范围内") from exc
+                raise ValueError(f"单元 {props[code_key]} 不在栅格覆盖范围内，请核对边界与栅格的范围和坐标系") from exc
             inside = geometry_mask([g], (int(win.height), int(win.width)), ds.window_transform(win), invert=True)
             pixels = [f.read(1, window=win, masked=True) for f in files]
             good = inside.copy()
@@ -178,8 +190,8 @@ def run(config):
             # Full polygon area also catches partial raster overlap.
             pixel_area = abs(ds.res[0] * ds.res[1])
             coverage = min(1, valid * pixel_area / g.area)
-            if coverage < .95 or not valid:
-                raise ValueError("街镇 " + str(props[code_key]) + " 有效栅格覆盖不足 95%")
+            if coverage < .95 - 1e-9 or not valid:
+                raise ValueError("单元 " + str(props[code_key]) + f" 三期共同有效栅格覆盖不足 95%（{coverage:.2%}），请核对范围、NoData 与排除类别")
             b = pixels[0].data == built
             edges = int(((b[1:] != b[:-1]) & good[1:] & good[:-1]).sum()
                         + ((b[:, 1:] != b[:, :-1]) & good[:, 1:] & good[:, :-1]).sum())
@@ -195,7 +207,7 @@ def run(config):
                                edge=round(edges * ds.res[0] / (valid * pixel_area / 10000), 5),
                                shareChange=round((counts[2] - counts[0]) * 100 / valid, 5),
                                valid=round(coverage, 5)))
-            if i % 5 == 0:
+            if i % 5 == 0 or i + 1 == len(units):
                 print(json.dumps({"progress": 20 + int(75 * (i + 1) / len(units))}), flush=True)
         if not matched_length:
             raise ValueError("研究区与道路没有匹配，请检查道路数据范围")

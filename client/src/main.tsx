@@ -20,7 +20,7 @@ const Legacy = lazy(async () => {
 const ResearchStudio = lazy(() => import('./features/research/Studio'));
 const query = new URLSearchParams(location.search);
 const research = query.has('studio') || query.has('scene') || (location.pathname === '/' && !location.search);
-if (research && query.get('run')) warmStudy(query.get('run')!);
+if (research && query.get('run') && !query.has('receipt')) warmStudy(query.get('run')!);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <WorkbenchTheme>

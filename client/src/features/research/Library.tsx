@@ -1,3 +1,5 @@
+import { ReviewMeasurement, type Preview, type Measurement } from './Measurement';
+import { useMember } from './identity';
 import { formInputs } from '../../../../server/src/modules/research/shared/formArchive.ts';
 import { stages, yearIssues } from './studyScope';
 import type { Region } from './regions/data';
@@ -37,6 +39,7 @@ type Asset = {
 };
 export type Binding = {
   archivedFrom?: string;
+  measurement?: Measurement;
   audits?: Record<string, string>;
   scale?: 'town' | 'village' | 'matched';
   year?: number;
@@ -84,7 +87,14 @@ const icons = { boundary: Layers, raster: Grid3x3, roads: Route, table: Table2 }
 const types = { boundary: '研究边界', raster: '土地覆被', roads: '道路线', table: '指标表' };
 const unitSize = (n: number) =>
   n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-type HistoryRow = { id: string; binding: Binding; status: string; date: string };
+type HistoryRow = {
+  legacy?: boolean;
+  progress: number;
+  id: string;
+  binding: Binding;
+  status: string;
+  date: string;
+};
 type Catalog = { assets: Asset[]; runs: HistoryRow[] };
 const fill = (b?: Partial<Binding>) => ({ ...defaults, ...b });
 async function api(url: string, init?: RequestInit) {
@@ -229,18 +239,23 @@ function MatchPreview({ query }: { query: string }) {
 }
 
 export function Library({
+  parent,
   initialFiles,
   initial,
   close,
   workflow = false,
   template,
 }: {
+  parent?: string;
   initialFiles?: File[];
   initial?: Binding;
   close: () => void;
   workflow?: boolean;
   template?: string;
 }) {
+  const member = useMember();
+  const [review, previewRun] = useState<Preview>();
+  const headers = { 'Content-Type': 'application/json', 'X-Research-Owner': member.id };
   const urlFor = (id?: string) =>
     '?studio' +
     (id ? '&run=' + encodeURIComponent(id) : '') +
@@ -351,6 +366,22 @@ export function Library({
         : {}),
     });
   }
+  async function launch() {
+    if (!review || busy) return;
+    wait('正在启动…');
+    fail('');
+    try {
+      const result = await api('run', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ confirmation: review.id }),
+      });
+      location.assign(urlFor(result.runId) + '&receipt');
+    } catch (e) {
+      fail(e instanceof Error ? e.message : '启动请求异常，请核实状态。');
+      wait('');
+    }
+  }
   async function run() {
     if (issues.some(Boolean)) return fail(issues.filter(Boolean).join(' '));
     wait('正在核对输入…');
@@ -359,10 +390,11 @@ export function Library({
     try {
       const excluded = exclude.trim() ? exclude.split(/[,，]/).map((s) => (s.trim() ? Number(s) : NaN)) : [];
       if (!join && excluded.some((v) => !Number.isInteger(v))) throw Error('请用逗号分隔排除类别');
-      const result = await api('run', {
+      const result = await api(join ? 'run' : 'run/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
+          parent,
           binding: {
             ...data,
             excluded,
@@ -370,7 +402,11 @@ export function Library({
           },
         }),
       });
-      location.assign(urlFor(result.runId));
+      if (join) location.assign(urlFor(result.runId));
+      else {
+        previewRun(result);
+        wait('');
+      }
     } catch (e) {
       fail(e instanceof Error ? e.message : '运行失败');
       wait('');
@@ -395,16 +431,45 @@ export function Library({
   );
   const ready = bound.filter((id) => byId(id)).length;
   return (
-    <dialog ref={ref} className="lib" onCancel={close} aria-label="数据集库">
+    <dialog
+      ref={ref}
+      className="lib"
+      onCancel={(e) => {
+        if (busy && review) e.preventDefault();
+        else close();
+      }}
+      aria-label="数据集库"
+    >
       <header>
         <strong>数据集库</strong>
         <span>本机研究空间</span>
-        <button onClick={() => view(!history)}>{history ? <>返回绑定</> : <>运行记录</>}</button>
-        <button onClick={close} title="关闭数据集库">
+        <button
+          disabled={!!busy}
+          onClick={() => {
+            previewRun(undefined);
+            view(!history);
+            fail('');
+          }}
+        >
+          {history ? <>返回绑定</> : <>运行记录</>}
+        </button>
+        <button disabled={!!busy && !!review} onClick={close} title="关闭数据集库">
           <X />
         </button>
       </header>
-      {history ? (
+      {review ? (
+        <ReviewMeasurement
+          review={review}
+          busy={busy}
+          error={error}
+          start={launch}
+          back={() => {
+            previewRun(undefined);
+            fail('');
+          }}
+          receipt={urlFor(review.id) + '&receipt'}
+        />
+      ) : history ? (
         <div className="lib-history rs-scroll">
           <h3>最近的分析</h3>
           <a href="?studio&example">
@@ -412,8 +477,10 @@ export function Library({
           </a>
           {!runs.length && <p>尚未从数据集库发起运行</p>}
           {runs.map((r) => (
-            <a key={r.id} href={urlFor(r.id)}>
-              <b>{r.binding.title}</b>
+            <a key={r.id} href={urlFor(r.id) + (r.legacy || r.binding.measurement ? '&receipt' : '')}>
+              <b>
+                {r.binding.title} <code>{r.id.slice(0, 8)}</code>
+              </b>
               <span>
                 {r.binding.mode === 'spatial'
                   ? '空间测度'
@@ -426,7 +493,13 @@ export function Library({
               </span>
               <small>
                 {new Date(r.date).toLocaleString()} ·{' '}
-                {r.status === 'succeeded' ? '已完成' : r.status === 'running' ? '运行中' : '失败'}
+                {r.status === 'succeeded'
+                  ? '已完成'
+                  : r.status === 'running'
+                    ? '运行中 ' + r.progress + '%'
+                    : r.status === 'cancelled'
+                      ? '已取消'
+                      : '失败'}
               </small>
               <ArrowRight />
             </a>
@@ -781,7 +854,7 @@ export function Library({
                 disabled={!!busy || ready !== bound.length || issues.some(Boolean)}
               >
                 {busy && <LoaderCircle />}
-                {join ? '核对并挂接指标' : '确认并计算'}
+                {join ? '核对并挂接指标' : '预览重算范围'}
               </button>
             </footer>
           </form>
