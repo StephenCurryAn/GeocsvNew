@@ -11,6 +11,7 @@ const versions = {
   street: '1e0c0be1-13f0-4416-a626-c2b60df2b69c',
   pairs: 'c4a68363-aaa0-4dcd-87dd-53c03503ddc9',
 };
+export const publicRuns = Object.values(versions);
 type Key = keyof typeof versions;
 export async function installStudies(pool: Pool) {
   const missing = new Set(['weifang', 'chicago']);

@@ -1,7 +1,15 @@
 import { ArrowUpRight, Check, FileSearch } from 'lucide-react';
-import type { Plan } from './guideData';
+import { type Plan, adjustPlan } from './guideData';
 
-export function Proposal({ plan, ask, missing }: { plan: Plan; ask: (q: string) => void; missing: number }) {
+export function Proposal({
+  plan,
+  change,
+  missing,
+}: {
+  plan: Plan;
+  change: (p: Plan) => void;
+  missing: number;
+}) {
   const d = plan.design;
   if (!d) return null;
   const { region, scale, period } = d.intent;
@@ -32,11 +40,11 @@ export function Proposal({ plan, ask, missing }: { plan: Plan; ask: (q: string) 
             <span>{String(index + 1).padStart(2, '0')}</span>
             <strong>{x.title}</strong>
             <p>{x.detail}</p>
-            {x.prompt ? (
-              <button onClick={() => ask(x.prompt!)}>
+            {x.action ? (
+              <button onClick={() => change(adjustPlan(plan, x.action!))}>
                 切换 <ArrowUpRight />
               </button>
-            ) : d.paths.some((a) => a.prompt) ? (
+            ) : d.paths.some((a) => a.action) ? (
               <small>
                 <Check />
                 当前
@@ -61,12 +69,16 @@ export function Proposal({ plan, ask, missing }: { plan: Plan; ask: (q: string) 
               台账口径{' '}
               {(
                 [
-                  ['batch', '按批去重', '按批次密度计算'],
-                  ['total', '批次数', '改用批次数'],
-                  ['records', '按记录', '改为按记录计数'],
+                  ['batch', '按批去重'],
+                  ['total', '批次数'],
+                  ['records', '按记录'],
                 ] as const
-              ).map(([id, label, prompt]) => (
-                <button key={id} aria-pressed={d.intent.measure === id} onClick={() => ask(prompt)}>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  aria-pressed={d.intent.measure === id}
+                  onClick={() => d.intent.measure !== id && change(adjustPlan(plan, id))}
+                >
                   {label}
                 </button>
               ))}

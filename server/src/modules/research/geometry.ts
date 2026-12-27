@@ -38,7 +38,7 @@ export function geometryHandler(pool: Pool) {
         return res.sendStatus(404);
       }
       if (bytes.length > 8 * 1024 * 1024) cache.delete(key);
-      res.type('json').set({ 'Cache-Control': 'private, max-age=86400, immutable', Vary: 'Accept-Encoding' });
+      res.type('json').set({ 'Cache-Control': 'private, no-store', Vary: 'Accept-Encoding' });
       if (req.acceptsEncodings('gzip')) res.set('Content-Encoding', 'gzip').send(bytes);
       else {
         const { gunzip } = await import('node:zlib');

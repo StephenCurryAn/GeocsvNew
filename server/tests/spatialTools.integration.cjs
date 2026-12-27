@@ -30,6 +30,7 @@ test(
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
     t.after(() => server.close());
+    const fetch = await require('./researchSession.cjs')(server);
     const base = 'http://127.0.0.1:' + server.address().port + '/api/research/';
     const post = async (path, body) => {
       const r = await fetch(base + path, {

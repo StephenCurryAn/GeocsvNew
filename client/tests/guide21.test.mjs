@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updateSteps, candidates } from '../src/features/research/guide/guideData.ts';
+import { adjustPlan, updateSteps, candidates } from '../src/features/research/guide/guideData.ts';
 test('edits replace raster periods, keep both sources and recheck correlation eligibility', () => {
   let p = { domain: 'custom', title: '手动标题', roles: [], steps: [] };
   for (const s of ['eventMatch', 'first', 'correlation']) p = updateSteps(p, s, true);
@@ -35,4 +35,28 @@ test('library matches only user imports of the correct kind and ranks named area
     ['南京2023.tif', '2020.tif'],
   );
   assert.deepEqual(candidates(assets, 'eventTable'), []);
+});
+
+test('path and ledger controls edit the plan without mutating history or a custom title', () => {
+  let p = { domain: 'custom', title: '手动标题', roles: [], steps: [] };
+  for (const step of ['eventMatch', 'change', 'correlation']) p = updateSteps(p, step, true);
+  p.design.intent.period = '2018–2023';
+  const first = adjustPlan(p, 'first');
+  assert.equal(first.design.intent.period, '');
+  assert.equal(
+    first.roles.some((r) => r.id === 'lastGrid'),
+    false,
+  );
+  for (const [key, unit] of [
+    ['batch', '批/100 km²'],
+    ['records', '条'],
+    ['total', '批'],
+  ]) {
+    const changed = adjustPlan(first, key);
+    assert.equal(changed.title, p.title);
+    assert.equal(changed.design.metrics[1].unit, unit);
+    assert.equal(changed.design.intent.measure, key);
+  }
+  assert.equal(p.design.intent.measure, 'batch');
+  assert.equal(p.design.intent.period, '2018–2023');
 });

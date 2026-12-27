@@ -24,6 +24,7 @@ test(
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
     t.after(() => server.close());
+    const fetch = await require('./researchSession.cjs')(server);
     const root = 'http://127.0.0.1:' + server.address().port + '/api/research/regions';
     async function post(path, body) {
       const r = await fetch(root + path, {
@@ -70,7 +71,7 @@ test(
     assert.equal(status.features, undefined);
     assert.equal(status.geometryKey, runId);
     const response = await fetch(endpoint + '/geometry/' + runId);
-    assert.match(response.headers.get('cache-control'), /immutable/);
+    assert.match(response.headers.get('cache-control'), /no-store/);
     assert.equal(response.headers.get('content-encoding'), 'gzip');
     const { bounds, shapes } = await response.json();
     assert.deepEqual(bounds, [0, 0, 2, 1]);

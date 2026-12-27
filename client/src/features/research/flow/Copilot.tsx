@@ -418,7 +418,7 @@ export function Copilot(p: Props) {
             <div className="desk-upload">
               <select value={scope} onChange={(e) => setScope(e.target.value)}>
                 <option value="scene">关联当前单元</option>
-                <option value="public">共享到公共库</option>
+                <option value="study">关联当前研究</option>
               </select>
               <input
                 type="file"

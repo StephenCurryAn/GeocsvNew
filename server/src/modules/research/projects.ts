@@ -11,7 +11,7 @@ import { classify, type Local } from './lisa';
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 40 * 1024 * 1024 } });
 const table = `${auditTable}; CREATE TABLE IF NOT EXISTS geocsv_project_formulas(
  id uuid primary key,name text not null,expression text not null,inputs jsonb not null,unit text not null,created_at timestamptz default now());
- CREATE TABLE IF NOT EXISTS geocsv_project_csv(digest text primary key,content bytea not null)`;
+ CREATE TABLE IF NOT EXISTS geocsv_project_csv(digest text primary key,content bytea not null); ALTER TABLE geocsv_project_formulas ADD COLUMN IF NOT EXISTS owner_id uuid`;
 type Unit = { unit_code: string; metrics: Record<string, unknown> };
 const key = () => 'extra_' + randomUUID().replace(/-/g, '').slice(0, 16);
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -27,10 +27,13 @@ const unique = (x: unknown): string[] => {
   return x;
 };
 const fieldList = (binding: { fields?: DataField[] } | null) => availableFields(binding?.fields);
-async function snapshot(db: PoolClient, id: string) {
+async function snapshot(db: PoolClient, id: string, owner: string) {
   const {
     rows: [r],
-  } = await db.query("select binding from geocsv_research_runs where id=$1 and status='succeeded'", [id]);
+  } = await db.query(
+    "select binding from geocsv_research_runs where id=$1 and owner_id=$2 and status='succeeded'",
+    [id, owner],
+  );
   if (!r) throw Error('研究尚未完成或不存在');
   return (
     r.binding ?? {
@@ -71,18 +74,21 @@ export function projects(pool: Pool) {
     const db = await pool.connect();
     try {
       const id = req.params.id,
-        b = await snapshot(db, id),
+        b = await snapshot(db, id, res.locals.owner),
         root = b.project?.root ?? id;
       const [sources, versions, tools, categories] = [
         await db.query(
-          `select id,coalesce(binding->>'title','潍坊市 · 城市形态') title,binding->'fields' as fields,created_at from geocsv_research_runs where status='succeeded' and id<>$1 order by created_at desc`,
-          [id],
+          `select id,coalesce(binding->>'title','潍坊市 · 城市形态') title,binding->'fields' as fields,created_at from geocsv_research_runs where status='succeeded' and id<>$1 and owner_id=$2 order by created_at desc`,
+          [id, res.locals.owner],
         ),
         await db.query(
-          "select id,created_at, binding->'project'->>'action' as action, binding->'project'->>'version' as version, binding->'project'->>'parent' as parent, binding->'project'->>'example' as example from geocsv_research_runs where id=$1 or binding->'project'->>'root'=$1::text order by created_at desc",
-          [root],
+          "select id,created_at, binding->'project'->>'action' as action, binding->'project'->>'version' as version, binding->'project'->>'parent' as parent, binding->'project'->>'example' as example from geocsv_research_runs where owner_id=$2 and (id=$1 or binding->'project'->>'root'=$1::text) order by created_at desc",
+          [root, res.locals.owner],
         ),
-        await db.query('select * from geocsv_project_formulas order by created_at desc'),
+        await db.query(
+          'select id,name,expression,inputs,unit,created_at from geocsv_project_formulas where owner_id=$1 order by created_at desc',
+          [res.locals.owner],
+        ),
         await db.query(
           "select category,count(*)::int as n from geocsv_region_records where run_id=$1 and status='matched' and category<>'' group by 1 order by 2 desc,1",
           [root],
@@ -130,7 +136,7 @@ export function projects(pool: Pool) {
     try {
       await db.query('BEGIN');
       const id = String(req.params.id),
-        b = await snapshot(db, id),
+        b = await snapshot(db, id, res.locals.owner),
         root = b.project?.root ?? id;
       const body = req.file ? JSON.parse(req.body.config) : req.body;
       const { kind } = body,
@@ -164,7 +170,7 @@ export function projects(pool: Pool) {
         lisaKey: string | undefined;
       if (kind === 'join') {
         const from = text(body.from),
-          other = await snapshot(db, from);
+          other = await snapshot(db, from, res.locals.owner);
         await check(db, id, from);
         const values = new Map(
           (
@@ -233,7 +239,7 @@ export function projects(pool: Pool) {
         const hits = matchEvents(units, parsed.rows, body.mapping);
         let parents: Map<string, number> | undefined;
         if (body.mapping.parent) {
-          const par = await snapshot(db, text(body.parentRun));
+          const par = await snapshot(db, text(body.parentRun), res.locals.owner);
           if (!fieldList(par).some((f) => f.key === body.parentMetric && f.type === 'number'))
             throw Error('请选择上级区域的数值指标');
           parents = new Map(
@@ -337,13 +343,14 @@ export function projects(pool: Pool) {
         const refs = inputs.map((k) => fields.find((f) => f.key === k)!);
         if (body.save === true)
           await db.query(
-            'insert into geocsv_project_formulas(id,name,expression,inputs,unit) values($1,$2,$3,$4,$5)',
+            'insert into geocsv_project_formulas(id,name,expression,inputs,unit,owner_id) values($1,$2,$3,$4,$5,$6)',
             [
               randomUUID(),
               label,
               expression,
               JSON.stringify(refs.map(({ key, label, unit }) => ({ key, label, unit }))),
               unit,
+              res.locals.owner,
             ],
           );
         const area = refs.find((f) => f.label === '区域面积' || f.label === '单元面积');
@@ -366,8 +373,7 @@ export function projects(pool: Pool) {
         const locals = classify(study.result.local as Local[], alpha, correction);
         const index = new Map(locals.map((x) => [x.id, x]));
         const source = fields.find((f) => f.key === study.options.field) as
-          | (DataField & { origin?: { category?: string; from?: string } })
-          | undefined;
+          (DataField & { origin?: { category?: string; from?: string } }) | undefined;
         if (
           source?.origin?.category === 'Pothole in Street Complaint' &&
           source.origin.from === root &&
@@ -426,8 +432,8 @@ export function projects(pool: Pool) {
         },
       };
       await db.query(
-        "insert into geocsv_research_runs(id,status,progress,completed_at,binding) values($1,'succeeded',100,now(),$2)",
-        [next, binding],
+        "insert into geocsv_research_runs(id,status,progress,completed_at,binding,owner_id) values($1,'succeeded',100,now(),$2,$3)",
+        [next, binding, res.locals.owner],
       );
       await db.query(
         `insert into geocsv_research_units(run_id,unit_code,metrics,geom)

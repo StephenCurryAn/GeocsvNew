@@ -590,7 +590,7 @@ export function createGuideRouter(pool: Pool) {
   const init = () =>
     (ready ??= pool
       .query(
-        'CREATE TABLE IF NOT EXISTS geocsv_guide_templates(id uuid PRIMARY KEY, name text NOT NULL, plan jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now())',
+        'CREATE TABLE IF NOT EXISTS geocsv_guide_templates(id uuid PRIMARY KEY, name text NOT NULL, plan jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE geocsv_guide_templates ADD COLUMN IF NOT EXISTS owner_id uuid',
       )
       .catch((e) => {
         ready = undefined;
@@ -636,7 +636,8 @@ export function createGuideRouter(pool: Pool) {
       res.json(
         (
           await pool.query(
-            'SELECT id,name,plan,created_at FROM geocsv_guide_templates ORDER BY created_at DESC LIMIT 50',
+            'SELECT id,name,plan,created_at FROM geocsv_guide_templates WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 50',
+            [res.locals.owner],
           )
         ).rows,
       );
@@ -694,8 +695,8 @@ export function createGuideRouter(pool: Pool) {
         .json(
           (
             await pool.query(
-              'INSERT INTO geocsv_guide_templates(id,name,plan) VALUES($1,$2,$3) RETURNING id,name,plan,created_at',
-              [randomUUID(), name, generic],
+              'INSERT INTO geocsv_guide_templates(id,name,plan,owner_id) VALUES($1,$2,$3,$4) RETURNING id,name,plan,created_at',
+              [randomUUID(), name, generic, res.locals.owner],
             )
           ).rows[0],
         );

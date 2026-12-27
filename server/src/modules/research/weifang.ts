@@ -199,8 +199,8 @@ export function weifang(pool: Pool): RequestHandler {
       await db.query('BEGIN');
       await db.query('select pg_advisory_xact_lock(hashtext($1))', [study]);
       const existing = await db.query(
-        "select id from geocsv_research_runs where binding->>'study'=$1 and not (binding ? 'project') and status='succeeded' limit 1",
-        [study],
+        "select id from geocsv_research_runs where binding->>'study'=$1 and not (binding ? 'project') and status='succeeded' and owner_id=$2 limit 1",
+        [study, res.locals.owner],
       );
       if (existing.rowCount) {
         await db.query('COMMIT');
@@ -259,8 +259,8 @@ export function weifang(pool: Pool): RequestHandler {
         };
       });
       await db.query(
-        "insert into geocsv_research_runs(id,status,progress,completed_at,binding) values($1,'succeeded',100,now(),$2)",
-        [id, binding],
+        "insert into geocsv_research_runs(id,status,progress,completed_at,binding,owner_id) values($1,'succeeded',100,now(),$2,$3)",
+        [id, binding, res.locals.owner],
       );
       const saved = await db.query(
         `insert into geocsv_research_units select $1,code,value||jsonb_build_object('anchor',anchor),geom from jsonb_array_elements($2::jsonb) as x(value) join geocsv_reference_pack on code=value->>'code' and digest=$3`,

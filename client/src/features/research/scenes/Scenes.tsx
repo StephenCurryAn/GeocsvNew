@@ -1,3 +1,4 @@
+import { AccountButton } from '../Account';
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
@@ -15,6 +16,10 @@ export default function Scenes() {
     [entries, list] = useState<Entry[]>([]),
     [error, fail] = useState(''),
     [edit, setEdit] = useState<Story | null>();
+  const [filter, filterBy] = useState(q.has('mine') ? '我的场景' : '全部');
+  const visible = entries.filter(
+    (e) => filter === '全部' || (filter === '公共案例' ? e.builtin : !e.builtin),
+  );
   const toggle = (
     <button title="切换深浅主题" onClick={() => changeMode(dark ? 'light' : 'dark')}>
       {dark ? <Sun /> : <Moon />}
@@ -49,7 +54,7 @@ export default function Scenes() {
           <Player app={app} dark={dark} toggle={toggle} />
         ) : (
           <div className="sc-empty">
-            {error || '正在读取已发布的章节…'} <a href="?studio&scenes">场景应用</a>
+            {error || '正在读取场景章节…'} <a href="?studio&scenes">场景应用</a>
           </div>
         )
       ) : (
@@ -77,7 +82,10 @@ export default function Scenes() {
               <button onClick={() => location.assign('?studio&example')}>场景工作台</button>
               <button className="active">场景应用</button>
             </nav>
-            <div className="rs-head-end">{toggle}</div>
+            <div className="rs-head-end">
+              <AccountButton />
+              {toggle}
+            </div>
           </header>
           <main className="sc-library">
             <div>
@@ -85,7 +93,7 @@ export default function Scenes() {
                 <div>
                   <h1>专题地图集</h1>
                   <span>
-                    已发布 {entries.length} 个专题 · {entries.reduce((n, e) => n + e.count, 0)} 幅地图
+                    {visible.length} 个专题 · {visible.reduce((n, e) => n + e.count, 0)} 幅地图
                   </span>
                 </div>
                 <button className="sc-primary" onClick={() => setEdit(null)}>
@@ -93,8 +101,18 @@ export default function Scenes() {
                 </button>
               </header>
               {error && <p role="alert">{error}</p>}
+              <nav className="ac-filters" aria-label="场景范围">
+                {['全部', '公共案例', '我的场景'].map((key) => (
+                  <button key={key} aria-pressed={filter === key} onClick={() => filterBy(key)}>
+                    {key}
+                  </button>
+                ))}
+              </nav>
+              {filter === '我的场景' && !visible.length && (
+                <p>还没有个人场景。在工作台保存发现后，可在这里新建仅自己可见的场景。</p>
+              )}
               <section>
-                {entries.map((e, index) => (
+                {visible.map((e, index) => (
                   <Plate
                     item={e}
                     index={index}
@@ -141,7 +159,9 @@ function Plate({ item: e, edit, index }: { item: Entry; index: number; edit: () 
     <article>
       <div className="sc-number">
         <span>ATLAS {String(index + 1).padStart(2, '0')}</span>
-        <span>{e.region}</span>
+        <span>
+          {e.builtin ? '公共案例' : '仅自己可见'} · {e.region}
+        </span>
       </div>
       <a
         href={url(e.slug)}
@@ -169,7 +189,7 @@ function Plate({ item: e, edit, index }: { item: Entry; index: number; edit: () 
           <span>{note}</span>
           {!e.builtin && <button onClick={edit}>编辑</button>}
           <button onClick={() => copy()}>复制链接</button>
-          <button onClick={() => copy(true)}>嵌入</button>
+          {e.builtin && <button onClick={() => copy(true)}>嵌入</button>}
         </footer>
         {manual && <input readOnly onFocus={(e) => e.target.select()} value={manual} />}
       </section>
@@ -280,7 +300,7 @@ function Editor({ current, close }: { current: Story | null; close: () => void }
           </aside>
           <section>
             <h3>章节顺序 {items.length} / 24</h3>
-            {!items.length && <p>勾选左侧发现，保存时的地图和统计口径将随章节发布。</p>}
+            {!items.length && <p>勾选左侧发现，保存时的地图和统计口径会随章节保存，仅自己可见。</p>}
             {items.map((item, i) => {
               const docs = findings.find((f) => f.id === item.finding)?.docs ?? [];
               return (
@@ -354,7 +374,7 @@ function Editor({ current, close }: { current: Story | null; close: () => void }
             className="sc-primary"
             onClick={publish}
           >
-            {busy ? '正在发布…' : '发布场景'}
+            {busy ? '正在保存…' : '保存场景 · 仅自己可见'}
           </button>
         </footer>
       </div>

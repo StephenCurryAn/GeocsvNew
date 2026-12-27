@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useChats } from './useChats';
 import { PlannerShell } from './PlannerShell';
 import { Proposal } from './Proposal';
 import {
-  loadChats,
-  storeChats,
   type Chat,
   requirements,
   stepHelp,
@@ -61,6 +60,11 @@ const localSteps: Step[] = [
 function emptyChat(): Chat {
   return { id: crypto.randomUUID(), turns: [] };
 }
+function remember(id?: string) {
+  const query = location.search.split('&').filter((s) => !s.startsWith('chat='));
+  if (id) query.push('chat=' + encodeURIComponent(id));
+  history.replaceState(null, '', location.pathname + query.join('&') + location.hash);
+}
 function scrollToTurn() {
   window.requestAnimationFrame(() =>
     document.querySelector('.gp-turn:last-child')?.scrollIntoView({ block: 'start' }),
@@ -70,7 +74,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   const [question] = useState(() => sessionStorage.getItem(plannerInput) || '');
   const [q, setQ] = useState('');
   const [pending, setPending] = useState('');
-  const [chats, setChats] = useState(loadChats);
+  const { chats, read, store, manage, notice, saving, legacy, importLegacy, importing } = useChats();
   const [active, setActive] = useState<Chat>(emptyChat);
   const [assets, setAssets] = useState<Asset[]>();
   const [libraryFailed, setLibraryFailed] = useState(false);
@@ -111,11 +115,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       alive = false;
     };
   }, []);
-  function saveChat(chat: Chat) {
+  function saveChat(chat: Chat, append = false) {
     setActive(chat);
-    const list = [chat, ...chats.filter((c) => c.id !== chat.id)].slice(0, 16);
-    setChats(list);
-    storeChats(list);
+    remember(chat.id);
+    store(chat, append);
   }
   function setPlan(next: Plan) {
     const turn = active.turns.at(-1);
@@ -132,6 +135,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     setMapping(mappings({}));
   }
   function open(c = emptyChat()) {
+    remember(c.turns.length ? c.id : undefined);
     setActive(c);
     setQ('');
     setOut([]);
@@ -144,11 +148,19 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     if (targetClass) setMapping((m) => ({ ...m, targetClass }));
     scrollToTurn();
   }
-  function remove(id: string) {
-    const list = chats.filter((c) => c.id !== id);
-    setChats(list);
-    storeChats(list);
-    if (active.id === id) open();
+  async function restore(id?: string) {
+    if (!id) {
+      open();
+      return;
+    }
+    wait('读取对话');
+    try {
+      open(await read(id));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait('');
+    }
   }
   async function propose(input: string) {
     const question = input.trim();
@@ -174,7 +186,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       )
         resetFiles();
       if (now?.targetClass) setMapping((m) => ({ ...m, targetClass: now.targetClass }));
-      saveChat({ ...active, turns: [...active.turns, { question, plan: next }].slice(-24) });
+      saveChat({ ...active, turns: [...active.turns, { question, plan: next }] }, true);
       setOut([]);
       setSaved(false);
       expand(false);
@@ -189,10 +201,11 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   }
   useEffect(() => {
     sessionStorage.removeItem(plannerInput);
-    if (!question) return;
-    const timer = window.setTimeout(() => void propose(question), 0);
+    const id = new URLSearchParams(location.search).get('chat');
+    if (!question && !id) return;
+    const timer = window.setTimeout(() => (question ? void propose(question) : void restore(id!)), 0);
     return () => window.clearTimeout(timer);
-    // Submit a question transferred from the home page only on initial mount.
+    // Restore the URL or submit a question transferred from home once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   async function fromLibrary(id: Role, a: Asset) {
@@ -351,17 +364,23 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   return (
     <PlannerShell
       chats={chats}
+      importLegacy={legacy ? importLegacy : undefined}
+      importing={importing}
       active={active}
       templates={templates}
-      open={open}
+      open={restore}
       pick={pickTemplate}
-      remove={remove}
+      manage={async (item, settings) => {
+        const ok = await manage(item, settings);
+        if (ok && !settings && active.id === item.id) open();
+      }}
+      saving={saving}
       input={q}
       setInput={setQ}
       ask={propose}
       pending={pending}
       busy={busy}
-      error={error}
+      error={error || notice}
       runId={initialRunId}
     >
       <fieldset
@@ -386,7 +405,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                 {{ model: '云端规划', bge: '本地语义', rules: '本地规则', template: '研究模板' }[plan.source]}
               </small>
             </div>
-            <Proposal plan={plan} ask={propose} missing={missing} />
+            <Proposal plan={plan} change={setPlan} missing={missing} />
             {plan.domain === 'weifang' && (
               <label className="guide-field">
                 台账年度

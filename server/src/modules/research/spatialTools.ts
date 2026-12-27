@@ -109,8 +109,8 @@ export function installSpatialTools(router: Router, root: string, pool: Pool, pr
       if (raw.toolId) {
         const found = (
           await pool.query(
-            "SELECT definition FROM geocsv_region_tools WHERE id=$1 AND definition->>'mode'='spatial'",
-            [raw.toolId],
+            "SELECT definition FROM geocsv_region_tools WHERE id=$1 AND owner_id=$2 AND definition->>'mode'='spatial'",
+            [raw.toolId, res.locals.owner],
           )
         ).rows[0]?.definition;
         if (!found) throw Error('工具版本不存在');
@@ -126,8 +126,8 @@ export function installSpatialTools(router: Router, root: string, pool: Pool, pr
       if (raw.from) {
         const row = (
           await pool.query(
-            "SELECT binding FROM geocsv_research_runs WHERE id=$1 AND binding->>'mode'='spatial'",
-            [raw.from],
+            "SELECT binding FROM geocsv_research_runs WHERE id=$1 AND owner_id=$2 AND binding->>'mode'='spatial'",
+            [raw.from, res.locals.owner],
           )
         ).rows[0];
         if (!row) throw Error('找不到输入记录');
@@ -196,8 +196,8 @@ export function installSpatialTools(router: Router, root: string, pool: Pool, pr
       try {
         await db.query('BEGIN');
         await db.query(
-          "INSERT INTO geocsv_research_runs(id,status,binding,progress,completed_at) VALUES($1,'succeeded',$2,100,now())",
-          [id, binding],
+          "INSERT INTO geocsv_research_runs(id,status,binding,progress,completed_at,owner_id) VALUES($1,'succeeded',$2,100,now(),$3)",
+          [id, binding, res.locals.owner],
         );
         await db.query(
           `INSERT INTO geocsv_research_units(run_id,unit_code,metrics,geom)

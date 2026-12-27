@@ -1,3 +1,4 @@
+import { AccountButton } from '../Account';
 import { useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
@@ -10,9 +11,13 @@ import {
   PanelLeft,
   SquarePen,
   Sun,
-  Trash2,
+  Ellipsis,
+  Clock3,
 } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
+import { ChatSettings } from './ChatSettings';
+import type { Summary, Settings } from './useChats';
+import { useMember } from '../identity';
 import type { Chat, Template } from './guideData';
 
 const examples = [
@@ -41,12 +46,15 @@ function Compass() {
 }
 export function PlannerShell({
   children,
+  importLegacy,
+  importing,
   chats,
   active,
   templates,
   open,
   pick,
-  remove,
+  manage,
+  saving,
   input,
   setInput,
   ask,
@@ -56,12 +64,15 @@ export function PlannerShell({
   runId,
 }: {
   children: ReactNode;
-  chats: Chat[];
+  importLegacy?: () => void;
+  importing: boolean;
+  chats: Summary[];
   active: Chat;
   templates: Template[];
-  open: (c?: Chat) => void;
+  open: (id?: string) => void;
   pick: (t: Template) => void;
-  remove: (id: string) => void;
+  manage: (item: Summary, s: Settings | null) => void;
+  saving: boolean;
   input: string;
   setInput: (v: string) => void;
   ask: (q: string) => void;
@@ -72,6 +83,9 @@ export function PlannerShell({
 }) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [show, toggle] = useState(() => window.innerWidth >= 960);
+  const member = useMember();
+  const [settings, edit] = useState<Summary>();
+  const current = chats.find((c) => c.id === active.id);
   const started = active.turns.length > 0 || !!pending;
   const hide = () => {
     if (window.innerWidth < 960) toggle(false);
@@ -113,6 +127,9 @@ export function PlannerShell({
   );
   return (
     <div className={'research gp' + (dark ? ' dark' : '') + (show ? ' gp-open' : '')}>
+      {settings && (
+        <ChatSettings item={settings} close={() => edit(undefined)} save={(s) => manage(settings, s)} />
+      )}
       {show && (
         <>
           <button className="gp-shade" aria-label="关闭侧栏" onClick={() => toggle(false)} />
@@ -142,22 +159,34 @@ export function PlannerShell({
                 <History />
                 最近对话
               </h4>
-              {!chats.length && <small>本标签页的对话会保留在这里</small>}
+              <small>{member.name ? '新对话默认长期保存' : '游客对话保留 7 天 · 注册可长期保存'}</small>
+              {importLegacy && (
+                <div>
+                  <button disabled={importing || !!busy} onClick={importLegacy}>
+                    {importing ? '正在导入…' : '导入本页旧对话到' + (member.name || '游客空间')}
+                  </button>
+                </div>
+              )}
               {chats.map((c) => (
                 <div key={c.id} className={c.id === active.id ? 'selected' : ''}>
                   <button
                     disabled={!!busy}
-                    title={c.turns[0].question}
+                    title={c.title}
                     onClick={() => {
-                      if (active.id !== c.id) open(c);
+                      if (active.id !== c.id || error) open(c.id);
                       hide();
                     }}
                   >
-                    <MessageSquare />
-                    <span>{c.turns[0].question}</span>
+                    {c.expires ? <Clock3 aria-label="短期对话" /> : <MessageSquare aria-label="长期对话" />}
+                    <span>{c.title}</span>
                   </button>
-                  <button disabled={!!busy} aria-label="删除对话" onClick={() => remove(c.id)}>
-                    <Trash2 />
+                  <button
+                    disabled={!!busy || saving}
+                    aria-label="管理对话"
+                    title="重命名、保存期限或删除"
+                    onClick={() => edit(c)}
+                  >
+                    <Ellipsis />
                   </button>
                 </div>
               ))}
@@ -195,7 +224,18 @@ export function PlannerShell({
             </button>
           )}
           <strong>研究规划</strong>
+          {started && !pending && current && (
+            <button
+              className="gp-retention"
+              title="更改保存期限"
+              disabled={saving || !!busy}
+              onClick={() => edit(current)}
+            >
+              {current.expires ? '短期 · 7 天' : '长期保存'}
+            </button>
+          )}
           <div />
+          <AccountButton />
           {runId && <a href={'?studio&run=' + encodeURIComponent(runId)}>返回工作台</a>}
           <button onClick={() => changeMode(dark ? 'light' : 'dark')} title="切换深浅主题">
             {dark ? <Sun /> : <Moon />}

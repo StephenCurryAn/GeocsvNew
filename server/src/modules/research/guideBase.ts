@@ -70,8 +70,8 @@ export function guideBase(pool: Pool): RequestHandler[] {
         or not ST_CoveredBy(geom,ST_MakeEnvelope(-180,-90,180,90,4326)) limit 1`);
       if (bad.rowCount) throw Error('无效区域几何 · ' + bad.rows[0].code);
       await db.query(
-        "insert into geocsv_research_runs(id,status,progress,completed_at,binding) values($1,'succeeded',100,now(),$2)",
-        [id, binding],
+        "insert into geocsv_research_runs(id,status,progress,completed_at,binding,owner_id) values($1,'succeeded',100,now(),$2,$3)",
+        [id, binding, res.locals.owner],
       );
       const mappings = fields.map((f, i) => ({ key: f.key, label: labels[i], type: f.type }));
       await db.query(

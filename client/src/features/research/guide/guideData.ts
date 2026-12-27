@@ -11,6 +11,24 @@ import {
 } from '../../../../../server/src/modules/research/shared/guide.ts';
 export * from '../../../../../server/src/modules/research/shared/guide.ts';
 export type Template = { id: string; name: string; plan: Plan };
+// A control edits the current proposal. Only the composer creates a new turn.
+export function adjustPlan(
+  plan: Plan,
+  action: 'first' | 'change' | 'count' | 'rate' | 'lisa' | 'batch' | 'total' | 'records',
+): Plan {
+  const intent = readIntent(plan.design?.intent);
+  let next = plan;
+  if (action === 'batch' || action === 'total' || action === 'records') intent.measure = action;
+  else if (action === 'count' || action === 'rate') {
+    intent.populationPair = false;
+    next = updateSteps(plan, 'rate', action === 'rate');
+    if (!next.steps.some((s) => s.id === 'join')) next = updateSteps(next, 'correlation', false);
+  } else {
+    next = updateSteps(plan, action, true);
+    if (action === 'first' && (intent.period.match(/\d{4}/g)?.length ?? 0) > 1) intent.period = '';
+  }
+  return withDesign(plan, next, describe(next, intent));
+}
 export function updateSteps(plan: Plan, id: Step, enabled: boolean): Plan {
   const set = new Set(plan.steps.filter((s) => s.enabled).map((s) => s.id));
   if (enabled) set.add(id);
@@ -74,15 +92,21 @@ export function updateSteps(plan: Plan, id: Step, enabled: boolean): Plan {
     })),
   };
   const design = describe(next, readIntent(plan.design?.intent));
+  return withDesign(plan, next, design);
+}
+function withDesign(plan: Plan, next: Plan, design: Design): Plan {
   const previous = [plan.design?.intent.region, plan.design?.metrics.map((m) => m.name).join('与')]
     .filter(Boolean)
     .join(' · ')
     .slice(0, 80);
   if (plan.domain === 'custom' && previous === plan.title && design.metrics.length)
-    next.title = [design.intent.region, design.metrics.map((m) => m.name).join('与')]
-      .filter(Boolean)
-      .join(' · ')
-      .slice(0, 80);
+    next = {
+      ...next,
+      title: [design.intent.region, design.metrics.map((m) => m.name).join('与')]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 80),
+    };
   return { ...next, design };
 }
 export async function request<T>(url: string, body?: unknown): Promise<T> {
@@ -106,21 +130,6 @@ export function openPlanner(question = '', runId?: string) {
 }
 export type Turn = { question: string; plan: Plan };
 export type Chat = { id: string; turns: Turn[] };
-const archive = 'geocsv.guide.v1';
-export function loadChats(): Chat[] {
-  try {
-    return JSON.parse(sessionStorage.getItem(archive) || '[]');
-  } catch {
-    return [];
-  }
-}
-export function storeChats(chats: Chat[]) {
-  try {
-    sessionStorage.setItem(archive, JSON.stringify(chats));
-  } catch {
-    /* The active conversation remains in memory. */
-  }
-}
 export const stepHelp: Record<Step, string> = {
   count: '将点位落入边界，统计单元内的点数与密度。边界线上和未归属的点不计入。',
   rate: '按区域编码匹配人口表，按每万人标准化。检查人口为零或缺失的单元。',

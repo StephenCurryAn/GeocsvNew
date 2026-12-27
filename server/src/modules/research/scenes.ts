@@ -7,7 +7,7 @@ import { installStudies } from './studies';
 const ddl = `CREATE TABLE IF NOT EXISTS geocsv_story_apps(
  slug text PRIMARY KEY, title text NOT NULL, region text NOT NULL, chapters jsonb NOT NULL,
  builtin boolean NOT NULL DEFAULT false, revision integer NOT NULL DEFAULT 1, updated timestamptz NOT NULL DEFAULT now()
-)`;
+); ALTER TABLE geocsv_story_apps ADD COLUMN IF NOT EXISTS owner_id uuid`;
 const label = (v: unknown, n: number) => {
   if (typeof v !== 'string' || !v.trim() || v.length > n) throw Error('请检查标题、区域与结论的长度');
   return v.trim();
@@ -39,11 +39,13 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
     }
   });
   r.get(root, async (_req, res) => {
-    const { rows } =
-      await pool.query(`select slug,title,region,builtin,revision,updated,jsonb_array_length(chapters) as count,
+    const { rows } = await pool.query(
+      `select slug,title,region,builtin,revision,updated,jsonb_array_length(chapters) as count,
  chapters->0->'snapshot'->>'run' as run,chapters->0->'snapshot'->'view' as view,chapters->0->'snapshot'->>'topicKey' as topic,
  (select max((chapter->'snapshot'->>'n')::int) from jsonb_array_elements(chapters) chapter) as n
- from geocsv_story_apps order by builtin desc, updated desc`);
+ from geocsv_story_apps where builtin or owner_id=$1 order by builtin desc, updated desc`,
+      [res.locals.owner],
+    );
     res.json(rows);
   });
   r.get(root + '/findings', async (_req, res) => {
@@ -51,17 +53,22 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
       res.json([]);
       return;
     }
-    const { rows } =
-      await pool.query(`select f.id, f.run_id as run,f.saved_at as date,coalesce(r.binding->>'title','潍坊市 · 建成空间形态') as title,
+    const { rows } = await pool.query(
+      `select f.id, f.run_id as run,f.saved_at as date,coalesce(r.binding->>'title','潍坊市 · 建成空间形态') as title,
  f.snapshot->'plan' as plan,jsonb_array_length(f.snapshot->'codes') as n,u.metrics->>'name' as unit,
  (select coalesce(json_agg(json_build_object('id',id,'title',title,'count',jsonb_array_length(pages))),'[]') from research_documents d where d.run_id=f.run_id and original is not null) as docs
- from research_findings f join geocsv_research_runs r on r.id=f.run_id join geocsv_research_units u on u.run_id=f.run_id and u.unit_code=f.snapshot->>'code' where r.status='succeeded' order by f.saved_at desc limit 200`);
+ from research_findings f join geocsv_research_runs r on r.id=f.run_id join geocsv_research_units u on u.run_id=f.run_id and u.unit_code=f.snapshot->>'code' where r.status='succeeded' and r.owner_id=$1 order by f.saved_at desc limit 200`,
+      [res.locals.owner],
+    );
     res.json(rows);
   });
   r.get(root + '/:slug', async (req, res) => {
     const {
       rows: [item],
-    } = await pool.query('select * from geocsv_story_apps where slug=$1', [req.params.slug]);
+    } = await pool.query(
+      'select slug,title,region,chapters,builtin,revision,updated from geocsv_story_apps where slug=$1 and (builtin or owner_id=$2)',
+      [req.params.slug, res.locals.owner],
+    );
     if (!item) {
       res.status(404).json({ error: '该场景尚未发布或本机缺少对应研究版本' });
       return;
@@ -80,8 +87,8 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
         const {
           rows: [f],
         } = await pool.query(
-          `select f.run_id,f.snapshot,r.binding from research_findings f join geocsv_research_runs r on r.id=f.run_id and r.status='succeeded' where f.id=$1`,
-          [ch.finding],
+          `select f.run_id,f.snapshot,r.binding from research_findings f join geocsv_research_runs r on r.id=f.run_id and r.status='succeeded' where f.id=$1 and r.owner_id=$2`,
+          [ch.finding, res.locals.owner],
         );
         if (!f) throw Error('找不到已保存的发现');
         const snapshot = { ...f.snapshot, run: f.run_id, n: f.snapshot.codes.length };
@@ -108,14 +115,14 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
           peer: snapshot.peer,
         });
       }
-      const args = [slug || randomUUID(), title, region, JSON.stringify(items)];
+      const args = [slug || randomUUID(), title, region, JSON.stringify(items), res.locals.owner];
       const result = slug
         ? await pool.query(
-            'update geocsv_story_apps set title=$2,region=$3,chapters=$4,revision=revision+1,updated=now() where slug=$1 and revision=$5 and not builtin returning slug,revision',
+            'update geocsv_story_apps set title=$2,region=$3,chapters=$4,revision=revision+1,updated=now() where slug=$1 and revision=$6 and owner_id=$5 and not builtin returning slug,revision',
             [...args, revision],
           )
         : await pool.query(
-            'insert into geocsv_story_apps(slug,title,region,chapters) values($1,$2,$3,$4) returning slug,revision',
+            'insert into geocsv_story_apps(slug,title,region,chapters,owner_id) values($1,$2,$3,$4,$5) returning slug,revision',
             args,
           );
       if (!result.rowCount) {

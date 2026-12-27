@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS geocsv_research_flows(
 CREATE TABLE IF NOT EXISTS geocsv_research_flow_artifacts(id uuid PRIMARY KEY,run_id uuid NOT NULL REFERENCES geocsv_research_runs(id),node jsonb NOT NULL,output jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS geocsv_research_flow_templates(
  id uuid PRIMARY KEY,name text NOT NULL,graph jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now()
-);`;
+); ALTER TABLE geocsv_research_flow_templates ADD COLUMN IF NOT EXISTS owner_id uuid;`;
 const uuid = (x: unknown) =>
   typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const record = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -69,10 +69,12 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
   router.get('/research/flows', async (_req, res) => {
     try {
       await ready();
-      const result =
-        await pool.query(`SELECT f.run_id AS id,coalesce(r.binding->>'title','潍坊市') AS title,r.created_at AS date,
+      const result = await pool.query(
+        `SELECT f.run_id AS id,coalesce(r.binding->>'title','潍坊市') AS title,r.created_at AS date,
    f.revision,jsonb_array_length(f.graph->'nodes') AS count FROM geocsv_research_flows f JOIN geocsv_research_runs r ON r.id=f.run_id
-   ORDER BY r.created_at DESC LIMIT 80`);
+   WHERE r.owner_id=$1 ORDER BY r.created_at DESC LIMIT 80`,
+        [res.locals.owner],
+      );
       res.json({ flows: result.rows });
     } catch (e) {
       respond(res, e);
@@ -82,7 +84,8 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
     try {
       await ready();
       const r = await pool.query(
-        'SELECT id,name,graph,created_at AS "createdAt" FROM geocsv_research_flow_templates ORDER BY created_at DESC',
+        'SELECT id,name,graph,created_at AS "createdAt" FROM geocsv_research_flow_templates WHERE owner_id=$1 ORDER BY created_at DESC',
+        [res.locals.owner],
       );
       res.json({ templates: r.rows });
     } catch (e) {
@@ -109,8 +112,8 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       });
       await ready();
       const r = await pool.query(
-        'INSERT INTO geocsv_research_flow_templates(id,name,graph) VALUES($1,$2,$3) RETURNING id,name,graph,created_at AS "createdAt"',
-        [randomUUID(), req.body.name.trim(), graph],
+        'INSERT INTO geocsv_research_flow_templates(id,name,graph,owner_id) VALUES($1,$2,$3,$4) RETURNING id,name,graph,created_at AS "createdAt"',
+        [randomUUID(), req.body.name.trim(), graph, res.locals.owner],
       );
       res.status(201).json(r.rows[0]);
     } catch (e) {
@@ -177,7 +180,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
           process.env.ALIYUN_API_KEY
             ? 'DeepSeek'
             : undefined,
-        turns: await dialogue(req.params.runId),
+        turns: res.locals.builtin ? [] : await dialogue(req.params.runId),
       });
     } catch (e) {
       respond(res, e);

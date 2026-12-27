@@ -44,7 +44,7 @@ export type Design = {
   intent: Intent;
   goal: string;
   answer: string;
-  paths: { title: string; detail: string; prompt?: string }[];
+  paths: { title: string; detail: string; action?: 'first' | 'change' | 'count' | 'rate' | 'lisa' }[];
   metrics: { name: string; formula: string; unit: string; field: string }[];
   questions: string[];
   cautions: string[];
@@ -155,7 +155,7 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
             cover +
             '占比。' +
             (has('eventMatch') ? '对照同期或后续台账，考察区位差异。' : ''),
-          prompt: change ? '改为单期占比' : undefined,
+          action: change ? 'first' : undefined,
         },
         {
           title: '两期变化',
@@ -164,7 +164,7 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
             (has('eventMatch')
               ? '对照区间内的台账，考察变化与' + event + '活动的关系。'
               : '区分存量与增量。'),
-          prompt: change ? undefined : '改为两期占比变化',
+          action: change ? undefined : 'change',
         },
       );
       if (!i.targetClass) questions.push('请核对分类图例，哪个编码代表' + cover + '？');
@@ -204,12 +204,12 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
           {
             title: '空间供给',
             detail: '按区域面积比较点位分布。',
-            prompt: has('rate') ? '取消人口标准化，按面积计算点位密度' : undefined,
+            action: has('rate') ? 'count' : undefined,
           },
           {
             title: '人口标准化',
             detail: '补充同年人口表，比较每万人的设施数。',
-            prompt: !has('rate') || i.populationPair ? '改用每万人点位数' : undefined,
+            action: !has('rate') || i.populationPair ? 'rate' : undefined,
           },
         );
     }
@@ -219,7 +219,7 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
         {
           title: '空间集聚',
           detail: '用相邻关系检验高值或低值是否集中。',
-          prompt: has('lisa') ? undefined : '增加空间集聚检验',
+          action: has('lisa') ? undefined : 'lisa',
         },
       );
     if (has('scaleCompare')) {

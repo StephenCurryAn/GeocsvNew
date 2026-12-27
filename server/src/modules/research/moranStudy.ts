@@ -132,8 +132,8 @@ export function createMoranStudy(pool: Pool, init: () => Promise<unknown>) {
       if (!uuid.test(req.params.id)) throw Error('结果编号无效');
       const item = (
         await pool.query(
-          'SELECT id,run_id AS "runId",options,result,created_at AS "createdAt" FROM geocsv_moran_studies WHERE id=$1',
-          [req.params.id],
+          'SELECT id,run_id AS "runId",options,result,created_at AS "createdAt" FROM geocsv_moran_studies WHERE id=$1 AND run_id IN (SELECT id FROM geocsv_research_runs WHERE owner_id=$2)',
+          [req.params.id, res.locals.owner],
         )
       ).rows[0];
       if (!item) {

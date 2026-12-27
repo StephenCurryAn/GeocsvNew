@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS geocsv_region_runs(run_id uuid PRIMARY KEY REFERENCES
  source_id uuid NOT NULL REFERENCES geocsv_region_sources(id));
 CREATE TABLE IF NOT EXISTS geocsv_region_records(run_id uuid NOT NULL REFERENCES geocsv_research_runs(id) ON DELETE CASCADE,seq bigint NOT NULL,point_id text,unit_code text,category text,x double precision,y double precision,status text NOT NULL,properties jsonb NOT NULL,PRIMARY KEY(run_id,seq));
 CREATE INDEX IF NOT EXISTS geocsv_region_records_lookup ON geocsv_region_records(run_id,unit_code,status);
-CREATE TABLE IF NOT EXISTS geocsv_region_tools(id uuid PRIMARY KEY,name text NOT NULL,version integer NOT NULL,definition jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),UNIQUE(name,version));`;
+CREATE TABLE IF NOT EXISTS geocsv_region_tools(id uuid PRIMARY KEY,name text NOT NULL,version integer NOT NULL,definition jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),UNIQUE(name,version)); ALTER TABLE geocsv_region_tools ADD COLUMN IF NOT EXISTS owner_id uuid;`;
 function csv(buf: Buffer) {
   const parsed = Papa.parse<Record<string, string>>(buf.toString('utf8'), {
     header: true,
@@ -134,12 +134,16 @@ export function regionPlan(c: Config, mode: Mode) {
     outputs: rate ? ['count', 'rate'] : ['count'],
   };
 }
-async function compute(db: PoolClient, id: string, source: Source, c: Config) {
+async function compute(db: PoolClient, id: string, source: Source, c: Config, owner: string) {
   const mode = c.population ? 'rate' : 'count';
   const plan = regionPlan(c, mode);
   if (c.toolId) {
-    const t = (await db.query('SELECT definition FROM geocsv_region_tools WHERE id=$1', [c.toolId])).rows[0]
-      ?.definition;
+    const t = (
+      await db.query('SELECT definition FROM geocsv_region_tools WHERE id=$1 AND owner_id=$2', [
+        c.toolId,
+        owner,
+      ])
+    ).rows[0]?.definition;
     if (!t || t.mode !== mode || t.parameters.deduplicate !== !!c.point.id)
       throw Error('请按工具要求绑定输入和去重编号');
     plan.steps = t.steps;
@@ -380,8 +384,8 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         sample = 'chicago-311-202401';
         await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [sample]);
         const known = await db.query(
-          "SELECT id FROM geocsv_research_runs WHERE binding->>'sample'=$1 AND status='succeeded' ORDER BY created_at LIMIT 1",
-          [sample],
+          "SELECT id FROM geocsv_research_runs WHERE binding->>'sample'=$1 AND status='succeeded' AND owner_id=$2 ORDER BY created_at LIMIT 1",
+          [sample, res.locals.owner],
         );
         if (known.rowCount) {
           await db.query('COMMIT');
@@ -443,9 +447,12 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         sourceId = randomUUID();
         await db.query('INSERT INTO geocsv_region_sources VALUES ($1,$2)', [sourceId, source]);
       }
-      await db.query("INSERT INTO geocsv_research_runs(id,status) VALUES($1,'running')", [id]);
+      await db.query("INSERT INTO geocsv_research_runs(id,status,owner_id) VALUES($1,'running',$2)", [
+        id,
+        res.locals.owner,
+      ]);
       await db.query('INSERT INTO geocsv_region_runs VALUES($1,$2)', [id, sourceId]);
-      const result = await compute(db, id, source, c);
+      const result = await compute(db, id, source, c, res.locals.owner);
       if (sample)
         await db.query(
           "UPDATE geocsv_research_runs SET binding=binding||jsonb_build_object('sample',$2::text) WHERE id=$1",
@@ -478,7 +485,8 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       res.json(
         (
           await pool.query(
-            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode, (SELECT count(*)::int FROM geocsv_research_units WHERE run_id=r.id) AS n, binding->'project'->>'root' AS root, created_at FROM geocsv_research_runs r WHERE status='succeeded' ORDER BY created_at DESC LIMIT 30`,
+            `SELECT id,coalesce(binding->>'title','潍坊市 · 城市形态') AS title,coalesce(binding->>'mode','compute') AS mode, (SELECT count(*)::int FROM geocsv_research_units WHERE run_id=r.id) AS n, binding->'project'->>'root' AS root, created_at FROM geocsv_research_runs r WHERE status='succeeded' AND owner_id=$1 ORDER BY created_at DESC LIMIT 30`,
+            [res.locals.owner],
           )
         ).rows,
       );
@@ -518,7 +526,14 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
   r.get(
     root + '/tools',
     guard(async (_req, res) => {
-      res.json((await pool.query('SELECT * FROM geocsv_region_tools ORDER BY created_at DESC')).rows);
+      res.json(
+        (
+          await pool.query(
+            'SELECT id,name,version,definition,created_at FROM geocsv_region_tools WHERE owner_id=$1 ORDER BY created_at DESC',
+            [res.locals.owner],
+          )
+        ).rows,
+      );
     }),
   );
   r.post(
@@ -528,8 +543,8 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         name = text(req.body.name);
       const c = (
         await pool.query(
-          `SELECT binding FROM geocsv_research_runs WHERE id=$1 AND binding->>'mode' IN ('region','spatial')`,
-          [runId],
+          `SELECT binding FROM geocsv_research_runs WHERE id=$1 AND owner_id=$2 AND binding->>'mode' IN ('region','spatial')`,
+          [runId, res.locals.owner],
         )
       ).rows[0]?.binding;
       const spatial = c?.mode === 'spatial';
@@ -545,8 +560,13 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
         await db.query('BEGIN');
         await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['tool:' + name]);
         const result = await db.query(
-          'INSERT INTO geocsv_region_tools(id,name,version,definition) SELECT $1,$2,coalesce(max(version),0)+1,$3 FROM geocsv_region_tools WHERE name=$2 RETURNING *',
-          [randomUUID(), name, spatial ? subsetPlan(c.plan, req.body.steps) : regionPlan(c.config, mode)],
+          'INSERT INTO geocsv_region_tools(id,name,version,definition,owner_id) SELECT $1,$2,coalesce(max(version),0)+1,$3,$4 FROM geocsv_region_tools WHERE name=$2 RETURNING *',
+          [
+            randomUUID(),
+            name,
+            spatial ? subsetPlan(c.plan, req.body.steps) : regionPlan(c.config, mode),
+            res.locals.owner,
+          ],
         );
         await db.query('COMMIT');
         res.status(201).json(result.rows[0]);

@@ -36,10 +36,10 @@ type Asset = Metadata & {
 const directory = path.resolve(process.env.RESEARCH_ASSETS || '../.research-assets');
 const root = () => process.env.LANDSCOPE_ROOT || '';
 export const assetSchema = `
-CREATE TABLE IF NOT EXISTS geocsv_research_assets(
- id uuid primary key,name text not null,version integer not null,digest text not null unique,
+CREATE TABLE IF NOT EXISTS geocsv_workspace_assets(
+ id uuid primary key,name text not null,version integer not null,digest text not null,owner_id uuid not null, unique(owner_id,digest),
  filename text not null,bytes bigint not null,metadata jsonb not null, created_at timestamptz default now(),
- unique(name,version)
+ unique(owner_id,name,version)
 );
 ALTER TABLE geocsv_research_runs ADD COLUMN IF NOT EXISTS binding jsonb;`;
 
@@ -188,9 +188,10 @@ function asset(row: any): Asset {
   const { metadata, ...rest } = row;
   return { ...metadata, ...rest };
 }
-async function catalog(pool: Pool) {
+async function catalog(pool: Pool, owner: string) {
   const { rows } = await pool.query(
-    'SELECT ' + columns + ' FROM geocsv_research_assets ORDER BY created_at DESC',
+    'SELECT ' + columns + ' FROM geocsv_workspace_assets WHERE owner_id=$1 ORDER BY created_at DESC',
+    [owner],
   );
   return [...(await builtins()), ...rows.map(asset)];
 }
@@ -220,7 +221,7 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     try {
       await init();
       const b = req.body || {};
-      const { resolve, check } = await resolver(pool, b.digests);
+      const { resolve, check } = await resolver(pool, res.locals.owner, b.digests);
       const boundary = await resolve(b.boundary, 'boundary'),
         table = await resolve(b.table, 'table');
       const code = check(boundary.a, b.code),
@@ -238,15 +239,15 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     }
   });
   // Only user imports with their original digest can be rebound in a guide.
-  app.get(['/research/assets/:id/roads','/research/assets/:id/input'], async (req, res) => {
-    if (typeof req.params.id !== "string" || !/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+  app.get(['/research/assets/:id/roads', '/research/assets/:id/input'], async (req, res) => {
+    if (typeof req.params.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(req.params.id)) {
       res.sendStatus(400);
       return;
     }
     await init();
     const { rows } = await pool.query(
-      "SELECT filename,digest FROM geocsv_research_assets WHERE id::text=$1 AND ($2 OR metadata->>'kind'='roads')",
-      [req.params.id,req.path.endsWith('/input')],
+      "SELECT filename,digest FROM geocsv_workspace_assets WHERE id::text=$1 AND owner_id=$3 AND ($2 OR metadata->>'kind'='roads')",
+      [req.params.id, req.path.endsWith('/input'), res.locals.owner],
     );
     if (!rows.length) {
       res.sendStatus(404);
@@ -255,7 +256,9 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     const file = path.join(directory, rows[0].filename);
     try {
       if ((await hashFile([file])) !== rows[0].digest) throw Error('文件有变更');
-      res.type(req.path.endsWith('/input') ? 'application/octet-stream' : 'application/geo+json').sendFile(path.basename(file), { root: directory });
+      res
+        .type(req.path.endsWith('/input') ? 'application/octet-stream' : 'application/geo+json')
+        .sendFile(path.basename(file), { root: directory });
     } catch {
       res.sendStatus(409);
     }
@@ -264,9 +267,10 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     try {
       await init();
       const runs = await pool.query(
-        `SELECT id, binding, status, progress, created_at AS date FROM geocsv_research_runs WHERE binding IS NOT NULL ORDER BY created_at DESC LIMIT 40`,
+        `SELECT id, binding, status, progress, created_at AS date FROM geocsv_research_runs WHERE binding IS NOT NULL AND owner_id=$1 ORDER BY created_at DESC LIMIT 40`,
+        [res.locals.owner],
       );
-      res.json({ assets: await catalog(pool), runs: runs.rows });
+      res.json({ assets: await catalog(pool, res.locals.owner), runs: runs.rows });
     } catch {
       res.status(500).json({ error: '无法读取本地研究库' });
     }
@@ -285,8 +289,8 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
         const name = (decoded.includes('�') ? file.originalname : decoded).slice(0, 220);
         const digest = await hashFile([file.path]);
         const existing = await pool.query(
-          'SELECT ' + columns + ' FROM geocsv_research_assets WHERE digest=$1',
-          [digest],
+          'SELECT ' + columns + ' FROM geocsv_workspace_assets WHERE digest=$1 AND owner_id=$2',
+          [digest, res.locals.owner],
         );
         if (existing.rows.length) {
           res.json({ ...asset(existing.rows[0]), duplicate: true });
@@ -294,10 +298,10 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
         }
         const meta = await inspect(file.path, path.extname(file.path), file.size);
         const result = await pool.query(
-          `INSERT INTO geocsv_research_assets (id,name,version,digest,filename,bytes,metadata)
- SELECT $1,$2,coalesce(max(version),0)+1,$3,$4,$5,$6 FROM geocsv_research_assets WHERE name=$2 RETURNING ` +
+          `INSERT INTO geocsv_workspace_assets (id,name,version,digest,filename,bytes,metadata,owner_id)
+ SELECT $1,$2,coalesce(max(version),0)+1,$3,$4,$5,$6,$7 FROM geocsv_workspace_assets WHERE name=$2 AND owner_id=$7 RETURNING ` +
             columns,
-          [randomUUID(), name, digest, file.filename, file.size, meta],
+          [randomUUID(), name, digest, file.filename, file.size, meta, res.locals.owner],
         );
         saved = true;
         res.status(201).json(asset(result.rows[0]));
@@ -363,8 +367,8 @@ export function joinIndicators(
   return result;
 }
 
-async function resolver(pool: Pool, digests?: Record<string, string>) {
-  const assets = await catalog(pool);
+async function resolver(pool: Pool, owner: string, digests?: Record<string, string>) {
+  const assets = await catalog(pool, owner);
   const refs: Pick<Asset, 'name' | 'id' | 'digest' | 'version'>[] = [];
   const resolve = async (id: string, kind: Kind) => {
     const a = assets.find((x) => x.id === id && x.kind === kind);
@@ -373,7 +377,7 @@ async function resolver(pool: Pool, digests?: Record<string, string>) {
     if (digests && digests[id] !== a.digest) throw Error('数据版本已变更，请刷新后重新确认');
     refs.push({ id: a.id, name: a.name, digest: a.digest, version: a.version });
     if (a.builtin) return { a, file: '' };
-    const row = await pool.query('SELECT filename FROM geocsv_research_assets WHERE id=$1', [a.id]);
+    const row = await pool.query('SELECT filename FROM geocsv_workspace_assets WHERE id=$1', [a.id]);
     const file = path.join(directory, row.rows[0].filename);
     if ((await hashFile([file])) !== a.digest) throw Error('文件发生变化，请重新导入');
     return { a, file };
@@ -426,7 +430,7 @@ export function matchReport(boundary: string[], table: string[]) {
     ok: matched > 0 && matched === boundary.length && matched === table.length,
   };
 }
-export async function bind(pool: Pool, b: any) {
+export async function bind(pool: Pool, b: any, owner: string) {
   if (!b || !['compute', 'join'].includes(b.mode) || !label(b.title) || label(b.title).length > 64)
     throw Error('请提供分析模式和研究区名称');
   if (
@@ -437,7 +441,7 @@ export async function bind(pool: Pool, b: any) {
     )
   )
     throw Error('请按时间先后填写三个年份');
-  const { resolve, check, refs } = await resolver(pool, b.digests);
+  const { resolve, check, refs } = await resolver(pool, owner, b.digests);
   const boundary = await resolve(b.boundary, 'boundary');
   const names = boundary.file
     ? {

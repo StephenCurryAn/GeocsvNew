@@ -1,3 +1,5 @@
+import { accounts } from './accounts';
+import { publicRuns } from './studies';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { sceneRouter } from './scenes';
@@ -22,6 +24,8 @@ CREATE TABLE IF NOT EXISTS geocsv_research_runs (
   id uuid PRIMARY KEY, status text NOT NULL, progress integer NOT NULL DEFAULT 0,
   error text, created_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz
 );
+ALTER TABLE geocsv_research_runs ADD COLUMN IF NOT EXISTS owner_id uuid;
+CREATE INDEX IF NOT EXISTS research_owner_recent ON geocsv_research_runs(owner_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS geocsv_research_units (
   run_id uuid NOT NULL REFERENCES geocsv_research_runs(id), unit_code text NOT NULL,
   metrics jsonb NOT NULL, geom geometry(MultiPolygon,4326) NOT NULL,
@@ -36,6 +40,7 @@ export function createResearchRouter(pool: Pool) {
       initialized = undefined;
       throw error;
     }));
+  router.use(accounts(pool, init));
   router.use(evidenceRouter(pool, init));
   router.use(sceneRouter(pool, init));
   router.use(catalogRouter(pool, init));
@@ -43,7 +48,7 @@ export function createResearchRouter(pool: Pool) {
   router.use(createRegionsRouter(pool, init));
   router.use(createMoranStudy(pool, init));
   router.get('/research/geometry/:key', researchLocalAccess, geometryHandler(pool));
-  const latest = async (runId?: string, excludeGeometry = false) => {
+  const latest = async (owner: string, runId?: string, excludeGeometry = false) => {
     await init();
     const client = await pool.connect();
     try {
@@ -61,9 +66,13 @@ export function createResearchRouter(pool: Pool) {
       client.release();
     }
     const r = runId
-      ? await pool.query('SELECT * FROM geocsv_research_runs WHERE id=$1', [runId])
+      ? await pool.query(
+          'SELECT * FROM geocsv_research_runs WHERE id=$1 AND (owner_id=$2 OR id=ANY($3::uuid[]))',
+          [runId, owner, publicRuns],
+        )
       : await pool.query(
-          'SELECT * FROM geocsv_research_runs WHERE binding IS NULL ORDER BY created_at DESC LIMIT 1',
+          'SELECT * FROM geocsv_research_runs WHERE binding IS NULL AND owner_id=$1 ORDER BY created_at DESC LIMIT 1',
+          [owner],
         );
     if (!r.rows.length) return { status: 'idle', progress: 0 };
     const run = r.rows[0];
@@ -207,7 +216,7 @@ export function createResearchRouter(pool: Pool) {
         res.status(400).json({ error: '无效的运行编号' });
         return;
       }
-      const result = await latest(id, _req.query.excludeGeometry === '1');
+      const result = await latest(res.locals.owner, id, _req.query.excludeGeometry === '1');
       if (id && result.status === 'idle') {
         res.status(404).json({ error: '未找到该运行' });
         return;
@@ -232,7 +241,7 @@ export function createResearchRouter(pool: Pool) {
       let inputs: Inputs | undefined;
       if (_req.body && Object.keys(_req.body).length) {
         try {
-          inputs = await bind(pool, _req.body.binding);
+          inputs = await bind(pool, _req.body.binding, res.locals.owner);
         } catch (error) {
           res.status(400).json({ error: error instanceof Error ? error.message : '角色绑定失败' });
           return;
@@ -252,10 +261,10 @@ export function createResearchRouter(pool: Pool) {
         "UPDATE geocsv_research_runs SET status='failed',error='计算进程已中断',completed_at=now() WHERE status='running'",
       );
       const id = randomUUID();
-      await client.query("INSERT INTO geocsv_research_runs(id,status,binding) VALUES ($1,'running',$2)", [
-        id,
-        inputs?.binding ?? null,
-      ]);
+      await client.query(
+        "INSERT INTO geocsv_research_runs(id,status,binding,owner_id) VALUES ($1,'running',$2,$3)",
+        [id, inputs?.binding ?? null, res.locals.owner],
+      );
       const held = client;
       client = undefined;
       locked = false;

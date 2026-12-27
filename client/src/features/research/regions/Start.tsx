@@ -1,3 +1,6 @@
+import { getJson } from '../studyData';
+import { api as sceneApi, url as sceneUrl, type Entry } from '../scenes/model';
+import { AccountButton } from '../Account';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
@@ -84,10 +87,14 @@ export function Start() {
   const [setup, start] = useState<'blank' | 'measure' | Tool | undefined>(() =>
     new URLSearchParams(location.search).has('new') ? 'blank' : undefined,
   );
+  const [scenes, setScenes] = useState<Entry[]>([]);
   const [runs, setRuns] = useState<Run[]>([]),
     [tools, save] = useState<Tool[]>([]),
     [error, fail] = useState('');
   useEffect(() => {
+    getJson<Entry[]>(sceneApi)
+      .then((items) => setScenes(items.filter((e) => !e.builtin)))
+      .catch((e) => fail(e.message));
     Promise.all([api<Run[]>(), api<Tool[]>('/tools')])
       .then(([data, list]) => {
         setRuns(data);
@@ -101,11 +108,7 @@ export function Start() {
     [archive, show] = useState(false),
     [busy, wait] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
-  const recent = runs.filter(
-    (r, i) =>
-      !/(模拟|NeoGIS 示例|测试|验收|复验|Session\s*\d+|样例)/i.test(r.title) &&
-      runs.findIndex((a) => a.title === r.title) === i,
-  );
+  const recent = runs.filter((r, i) => runs.findIndex((a) => a.title === r.title) === i);
   const formal = recent.filter((r) => r.n > 6);
   const small = recent.filter((r) => r.n <= 6);
   const last = formal[0] || recent[0];
@@ -239,6 +242,7 @@ export function Start() {
           <button onClick={() => location.assign('?studio&scenes')}>场景应用</button>
         </nav>
         <div className="rs-head-end">
+          <AccountButton />
           <details className="guide-home-more">
             <summary>更多</summary>
             <a href="?legacy">经典工作台 ↗</a>
@@ -317,7 +321,7 @@ export function Start() {
         {error && <p role="alert">{error}</p>}
         <div className="home-panels">
           <section>
-            <h2>研究案例</h2>
+            <h2>公共案例</h2>
             <div className="atlas-pair">
               <button disabled={busy} onClick={() => void chicago()}>
                 <div className="plate-heading">
@@ -363,7 +367,7 @@ export function Start() {
           <aside>
             <section>
               <h2>
-                最近研究<button onClick={() => show(true)}>近 30 次 ↗</button>
+                我的研究<button onClick={() => show(true)}>近 30 次 ↗</button>
               </h2>
               {formal.slice(0, 4).map((r) => (
                 <a key={r.id} href={runUrl(r.id)} title={tasks[r.mode]}>
@@ -387,7 +391,19 @@ export function Start() {
                   ))}
                 </details>
               )}
-              {!recent.length && <p>打开案例或计算后，研究会出现在这里。</p>}
+              {!recent.length && <p>创建研究后会显示在这里，仅自己可见。</p>}
+            </section>
+            <section>
+              <h2>
+                我的场景<button onClick={() => location.assign('?studio&scenes&mine')}>管理 ↗</button>
+              </h2>
+              {scenes.slice(0, 3).map((item) => (
+                <a key={item.slug} href={sceneUrl(item.slug)}>
+                  <b>{item.title}</b>
+                  <small>{item.count} 幅 · 仅自己可见</small>
+                </a>
+              ))}
+              {!scenes.length && <p>在工作台保存发现后，可将它们编排成个人场景。</p>}
             </section>
             <section>
               <h2>我的复合工具</h2>
@@ -440,7 +456,7 @@ export function Start() {
           <Setup initialFiles={files} tool={typeof setup === 'object' ? setup : undefined} close={close} />
         ))}
       {archive && (
-        <Modal title="运行记录 · 含示例与草稿" close={() => show(false)}>
+        <Modal title="我的研究 · 仅自己可见" close={() => show(false)}>
           <main className="atlas-list">
             {runs.map((r) => (
               <a key={r.id} href={runUrl(r.id)}>

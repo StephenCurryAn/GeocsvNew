@@ -56,7 +56,9 @@ type Page = {
   text: string;
 };
 const cols = 'id,title,source,link,metric,codes,run_id IS NOT NULL AS scene,original IS NOT NULL AS pdf';
-const scope = '(run_id IS NULL OR run_id=$1)';
+const scope = (res: Response) =>
+  "((run_id IS NULL AND id LIKE 'method-%') OR run_id=$1)" +
+  (res.locals.builtin ? " AND source<>'用户上传'" : '');
 export function rankPages(pages: Page[], query: string, code: string, metric: string) {
   const q = query.toLowerCase().replace(/[\s，。？、的了]/g, '');
   const words = [...new Set(Array.from(q.slice(1), (_, i) => q.slice(i, i + 2)))];
@@ -215,7 +217,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
         'SELECT ' +
           cols +
           ',jsonb_array_length(pages) AS count FROM research_documents WHERE ' +
-          scope +
+          scope(res) +
           ' ORDER BY scene DESC,title',
         [req.params.run],
       );
@@ -227,7 +229,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
   r.get(root + '/file/:id', async (req, res) => {
     try {
       const doc = (
-        await pool.query('SELECT original FROM research_documents WHERE ' + scope + ' AND id=$2', [
+        await pool.query('SELECT original FROM research_documents WHERE ' + scope(res) + ' AND id=$2', [
           req.params.run,
           req.params.id,
         ])
@@ -244,7 +246,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
   r.get(root + '/page/:id', async (req, res) => {
     try {
       const doc = (
-        await pool.query('SELECT pages FROM research_documents WHERE ' + scope + ' AND id=$2', [
+        await pool.query('SELECT pages FROM research_documents WHERE ' + scope(res) + ' AND id=$2', [
           req.params.run,
           req.params.id,
         ])
@@ -274,7 +276,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
           ? await worker<string[]>('pdf', buffer)
           : [new TextDecoder('utf-8', { fatal: true }).decode(buffer)];
         if (pages.join('').length > 2000000) throw Error('正文过长，请拆分上传');
-        const run = req.body.scope === 'public' ? null : req.params.run;
+        const run = req.params.run;
         const code = run && req.body.code;
         if (
           code &&
@@ -312,7 +314,9 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
       if (typeof question !== 'string' || !question.trim() || question.length > 500)
         throw Error('请填写问题');
       const docs = (
-        await pool.query('SELECT ' + cols + ',pages FROM research_documents WHERE ' + scope, [req.params.run])
+        await pool.query('SELECT ' + cols + ',pages FROM research_documents WHERE ' + scope(res), [
+          req.params.run,
+        ])
       ).rows;
       const pages: Page[] = docs.flatMap(({ pages, ...doc }) =>
         pages.map((text: string, i: number) => ({ ...doc, page: i + 1, text })),
@@ -419,6 +423,7 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
     }
   });
   r.get(root + '/findings', async (req, res) => {
+    if (res.locals.builtin) return res.json([]);
     try {
       res.json(
         (
@@ -434,7 +439,10 @@ export function evidenceRouter(pool: Pool, init: () => Promise<unknown>) {
   });
   r.post(root + '/findings', async (req, res) => {
     try {
-      if (req.body?.peer && (req.body.peer.run !== req.params.run || !req.body.peer.artifact || req.body.peer.peer))
+      if (
+        req.body?.peer &&
+        (req.body.peer.run !== req.params.run || !req.body.peer.artifact || req.body.peer.peer)
+      )
         throw Error('对照发现必须来自同一研究版本的分支');
       for (const s of req.body?.peer ? [req.body, req.body.peer] : [req.body]) {
         if (

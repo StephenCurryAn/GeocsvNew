@@ -1,3 +1,4 @@
+import { AccountProvider, AccountButton } from './Account';
 import { binMethods, type BinMethod } from './pivot';
 import { openPlanner } from './guide/guideData';
 import { Start } from './regions/Start';
@@ -111,6 +112,13 @@ async function requestRun(start = false): Promise<Run> {
   return json;
 }
 export default function Studio() {
+  return (
+    <AccountProvider>
+      <StudioContent />
+    </AccountProvider>
+  );
+}
+function StudioContent() {
   const q = new URLSearchParams(location.search);
   if (q.has('planner')) return <Guide initialRunId={requested || undefined} />;
   if (q.has('scene') || q.has('scenes'))
@@ -889,7 +897,7 @@ function Workspace({
             {title} <small>{!binding?.generic && years[0] + ' — ' + years[2]}</small>
           </div>
           <div className="rs-head-end">
-            {' '}
+            <AccountButton />{' '}
             <button className="rs-import" onClick={() => open('导入数据')}>
               导入数据
             </button>
