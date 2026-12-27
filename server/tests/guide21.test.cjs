@@ -35,6 +35,41 @@ test('follow-ups preserve the city and pair through changed periods, units, even
   assert.ok(!ids(x.roles).includes('lastGrid'));
   assert.equal(ruleGuide('换到扬州市', x).design.intent.region, '扬州市');
 });
+test('a single-year clarification removes the second raster even after a two-date plan', () => {
+  const p = ruleGuide('我想看2020至2023年的变化，按街道统计。', ruleGuide(question));
+  for (const q of ['只用2023年的建成区', '我只有 2023 年的建成区栅格', '仅看2023年']) {
+    const next = ruleGuide(q, p, { steps: ['change', 'correlation'] });
+    assert.equal(next.design.intent.period, '2023 年');
+    assert.equal(next.design.intent.region, '南京市');
+    assert.equal(next.design.intent.scale, '街道');
+    assert.deepEqual(ids(next.roles), ['areas', 'eventTable', 'firstGrid']);
+    assert.deepEqual(fields(validateGuide(next)), ['基期分类占比', '事件关联密度']);
+    assert.match(next.title, /建成区占比与征地批次密度/);
+  }
+  assert.equal(ruleGuide('改成单期占比', p).design.intent.period, '');
+  assert.ok(ids(ruleGuide('只用2020年和2023年', p).roles).includes('lastGrid'));
+  assert.ok(ids(ruleGuide('为什么不只用2023年的建成区？', p).roles).includes('lastGrid'));
+  assert.ok(ids(ruleGuide('只看2023年的征地台账', p).roles).includes('lastGrid'));
+});
+
+test('an alternative data question preserves the plan, but changing land cover clears its old class code', () => {
+  const p = ruleGuide('建成类编码为7', ruleGuide(question));
+  const table = ruleGuide('我只有建成区占比表，没有栅格怎么办？', p);
+  assert.match(table.design.answer, /关联 CSV/);
+  assert.deepEqual(table.steps, p.steps);
+  assert.equal(table.design.intent.targetClass, '7');
+  const green = ruleGuide('换成绿地', table);
+  assert.equal(green.design.intent.targetClass, '');
+  assert.equal(green.design.metrics[0].name, '绿地占比');
+});
+
+test('a conversational relationship question requests a pair, not just two map layers', () => {
+  const p = ruleGuide('上海市医院的分布与路网密度有关吗？');
+  assert.ok(ids(p.steps).includes('correlation'));
+  assert.deepEqual(fields(validateGuide(p)), ['线网密度', '每百平方公里点位数']);
+  assert.ok(!ids(ruleGuide('有关医院点位的空间自相关').steps).includes('correlation'));
+});
+
 test('area aggregation and incomplete correlations are visible but cannot run', () => {
   const p = ruleGuide('改为征地总面积', ruleGuide(question));
   assert.match(p.design.blockers.join(''), /分摊/);

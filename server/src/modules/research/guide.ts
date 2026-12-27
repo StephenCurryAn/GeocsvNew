@@ -175,6 +175,7 @@ export function inferIntent(q: string, prior?: Intent, ai?: Partial<Intent>): In
   i.cover = /建成|建设用地|开发强度|城镇扩张/.test(q)
     ? '建成区'
     : q.match(/绿地|耕地|林地|水体/)?.[0] || named(ai?.cover) || i.cover;
+  if (prior?.cover && prior.cover !== i.cover) i.targetClass = '';
   const category = q.match(
     /(?:建成(?:区|类)?|目标类(?:别)?|类别|分类)(?:的)?(?:编码|代码|值)?\s*(?:为|是|用|取|=|：|:)\s*(-?\d{1,3})(?!\d)/,
   );
@@ -188,7 +189,8 @@ export function inferIntent(q: string, prior?: Intent, ai?: Partial<Intent>): In
   else if (/批次数|批次总量|不标准化|不用密度/.test(q)) i.measure = 'total';
   else if (/不看面积|不用面积|批次密度|按批|去重|改用密度/.test(q)) i.measure = 'batch';
   else if (/按面积汇总|按面积统计|^按面积[呢？?]?$/.test(q)) i.measure = 'area';
-  if (/人口/.test(q)) i.populationPair = /匹配|关系|相关|关联|分布/.test(q) && !/每万|人均|标准化/.test(q);
+  if (/人口/.test(q))
+    i.populationPair = (/匹配|关系|相关|关联|分布/.test(q) || asksAboutLink(q)) && !/标准化/.test(q);
   if (/每万|人均/.test(q)) i.populationPair = false;
   if (/改[为成用]|只看|不做|不需要|按批|改用批次/.test(q) && !i.limitation.startsWith('自动挂接'))
     i.limitation = '';
@@ -206,12 +208,36 @@ export function inferIntent(q: string, prior?: Intent, ai?: Partial<Intent>): In
   return i;
 }
 
+function asksAboutLink(text: string) {
+  return /有关(?:吗|么|[？?]|$)|有无联系|是否有联系/.test(text);
+}
+
 type Suggestion = Partial<Intent> & { steps?: Step[]; answer?: string };
 export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: Suggestion): GuidePlan {
   const answer = short(suggestion?.answer, 300);
   const unsafe =
     /已计算|结果显示|数据显示|相关显著|显著正相关|显著负相关|eventMatch/.test(answer) ||
     (/地块落|落入建成区|落在建成区/.test(answer) && !/不能|无法|不代表/.test(answer));
+  if (
+    previous?.design &&
+    previous.roles.some((r) => r.id === 'firstGrid') &&
+    /(?:没有|缺少|拿不到|不提供)(?:分类|土地覆被|建成区)?(?:栅格|影像)|只有.{0,12}占比表/.test(question)
+  ) {
+    const change = previous.roles.some((r) => r.id === 'lastGrid');
+    const metric = change ? '两期占比之差（百分点）' : '分类占比（%）';
+    return {
+      ...previous,
+      source: 'rules',
+      design: {
+        ...previous.design,
+        answer:
+          '下面的自动计算路径需要分类栅格。若已有按区域汇总的' +
+          metric +
+          '，可以在工作台通过「研究数据 → 追加指标 → 关联 CSV」按唯一区域编码加入该列，再选择配对指标。' +
+          (change ? '只有一年占比时，请改用单期比较。' : '请核对占比的分母、年份和边界版本。'),
+      },
+    };
+  }
   // Explanations must not toggle a method just because its name appears in a question.
   if (
     previous?.design &&
@@ -255,10 +281,16 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   const point = /点位|设施|医院|医疗|学校|教育|投诉|坑洞|POI|每万人|公园|药店|充电桩|公交站/i.test(q);
   const line = /路网|道路|线网|河网|河流|水系/i.test(q);
   const grid = /覆被|栅格|建成|建设用地|开发强度|绿地|耕地|水体|林地|土地利用|城镇扩张/i.test(q);
-  const single = /单期|一期|现状|只看占比|不要变化|不看变化/.test(q);
-  const change =
-    !single &&
-    (/两期|二期|变化|扩张|增量|增长|新增/.test(q) || (q.match(/(?:19|20)\d{2}/g)?.length || 0) >= 2);
+  const years = new Set(q.match(/(?:19|20)\d{2}/g) ?? []);
+  const asksForChange = /两期|二期|变化|扩张|增量|增长|新增/.test(q);
+  // A one-year restriction on the ledger alone says nothing about the two raster dates.
+  const onlyOneYear =
+    (grid || !event) &&
+    years.size <= 1 &&
+    !asksForChange &&
+    /(?:只|仅)(?:有|用|看|使用|分析|考虑|保留|想看)\s*(?:(?:19|20)\d{2}|今年|去年)/.test(q);
+  const single = onlyOneYear || /单期|一期|现状|只看占比|不要变化|不看变化/.test(q);
+  const change = !single && (asksForChange || years.size >= 2);
   const suggested = Array.isArray(suggestion?.steps)
     ? suggestion.steps.filter((s) => stepKeys.includes(s))
     : [];
@@ -288,11 +320,19 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   if (/万人|人口标准化|人均/.test(q) || (/人口/.test(q) && steps.has('count'))) steps.add('rate');
   if (line) steps.add('density');
   if (grid || ((single || change) && (steps.has('first') || steps.has('change')))) {
-    if (single) steps.delete('change');
+    if (single) {
+      // Do not silently select either end of the old range on a path switch.
+      if (steps.has('change') && !years.size && i.period.includes('–')) i.period = '';
+      steps.delete('change');
+    }
     steps.add(change || steps.has('change') ? 'change' : 'first');
   }
   if (/集聚|热点|冷点|自相关|LISA|Moran/i.test(q)) steps.add('lisa');
-  if (/相关|关系|关联|对照|影响|耦合|协同|是否.*越/.test(q.replace(/自相关/g, '')) || i.populationPair)
+  if (
+    /相关|关系|关联|对照|影响|耦合|协同|是否.*越/.test(q.replace(/自相关/g, '')) ||
+    asksAboutLink(q) ||
+    i.populationPair
+  )
     steps.add('correlation');
   if (
     previous?.design?.intent.populationPair &&
