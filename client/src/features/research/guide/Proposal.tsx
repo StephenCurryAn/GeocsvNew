@@ -1,31 +1,51 @@
+import { ScopeEditor } from './ScopeEditor';
 import { ArrowUpRight, Check, FileSearch } from 'lucide-react';
 import { type Plan, adjustPlan } from './guideData';
 
 export function Proposal({
   plan,
   change,
-  missing,
+  status,
 }: {
   plan: Plan;
   change: (p: Plan) => void;
-  missing: number;
+  status: string;
 }) {
   const d = plan.design;
   if (!d) return null;
   const { region, scale, period } = d.intent;
+  const fallback = (k: 'region' | 'period' | 'scale', name: string) =>
+    d.intent.uncertain?.includes(k) ? name + '待核实' : name + '未指定';
   const pair = plan.steps.some((s) => s.enabled && ['correlation', 'scaleCompare'].includes(s.id));
   const events = plan.domain === 'custom' && plan.roles.some((r) => r.id === 'eventTable');
   return (
     <>
       <div className="gp-scope">
-        <span>{region || '地区待确认'}</span>
-        <span>{scale || (plan.table ? '按行比较' : '建议街道或乡镇')}</span>
-        <span>{plan.domain === 'weifang' ? plan.year + ' 年' : period || '时间待确认'}</span>
+        <span>{region || fallback('region', '地区')}</span>
+        <span>{scale || (plan.table ? fallback('scale', '尺度') : '建议街道或乡镇')}</span>
+        <span>{plan.domain === 'weifang' ? plan.year + ' 年' : period || fallback('period', '时段')}</span>
         <button onClick={() => document.getElementById('gp-data')?.scrollIntoView()}>
           <FileSearch />
-          {missing ? missing + ' 项数据待绑定' : '数据已就绪'}
+          {status}
         </button>
       </div>
+      {plan.domain === 'custom' && (
+        <div className="scope-shortcuts">
+          {plan.table && <ScopeEditor plan={plan} change={change} />}
+          <button
+            type="button"
+            onClick={() => {
+              const panel = document.querySelector<HTMLDetailsElement>('#gp-data details.sources');
+              if (panel) {
+                panel.open = true;
+                panel.scrollIntoView({ block: 'start' });
+              }
+            }}
+          >
+            查看数据来源与准备步骤 ↓
+          </button>
+        </div>
+      )}
       <p className="gp-goal">{d.goal}</p>
       {d.answer && <p className="gp-answer">{d.answer}</p>}
       {d.guidance && (d.guidance.hypothesis || d.guidance.review) && (

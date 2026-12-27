@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    p.on('dialog', (d) => d.accept());
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
     await p.goto((process.env.RESEARCH_HOST || 'http://127.0.0.1:5179') + '/?studio');
@@ -55,6 +56,7 @@ const assert = require('node:assert/strict');
     }
     await p.getByLabel('子级数值对照指标').selectOption('road_density');
     await p.getByLabel('上级数值对照指标').selectOption('road_density');
+    await p.locator('.prep-approval input').check();
     await p.getByText('确认并运行', { exact: true }).click();
     await p.waitForSelector('a.guide-result,.guide-content [role=alert]', { timeout: 90000 });
     const text = await p.locator('.guide-content').innerText();

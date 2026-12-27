@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS geocsv_chats (
  turns jsonb NOT NULL, revision integer NOT NULL DEFAULT 1, updated timestamptz NOT NULL DEFAULT now(),
  expires timestamptz, PRIMARY KEY(owner_id,id)
 );
+CREATE TABLE IF NOT EXISTS geocsv_chat_results (
+ owner_id uuid NOT NULL, chat_id uuid NOT NULL, id uuid NOT NULL, created timestamptz NOT NULL DEFAULT now(),
+ title text NOT NULL, report text NOT NULL, projects jsonb NOT NULL,
+ PRIMARY KEY(owner_id,chat_id,id), FOREIGN KEY(owner_id,chat_id) REFERENCES geocsv_chats(owner_id,id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS geocsv_chats_recent ON geocsv_chats(owner_id,updated DESC);
 CREATE INDEX IF NOT EXISTS geocsv_chats_expiry ON geocsv_chats(expires) WHERE expires IS NOT NULL`;
 

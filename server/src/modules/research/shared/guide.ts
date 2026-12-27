@@ -28,7 +28,9 @@ export const steps = {
 } as const;
 export type Role = keyof typeof roles;
 export type Step = keyof typeof steps;
+export type ScopeKey = 'region' | 'scale' | 'period';
 export type Intent = {
+  uncertain?: ScopeKey[];
   region: string;
   scale: string;
   period: string;
@@ -57,6 +59,7 @@ export type Design = {
 
 export type Plan = {
   table?: TableStudy;
+  paused?: Partial<Record<Step, Step[]>>;
   design?: Design;
   agent?: { provider?: string; model?: string; fallback?: string; context?: number; edited?: boolean };
   title: string;
@@ -83,6 +86,9 @@ export function requiredRoles(ids: Step[]): Role[] {
 export const short = (v: unknown, n = 36) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 export function readIntent(raw?: Partial<Intent>): Intent {
   return {
+    uncertain: (['region', 'scale', 'period'] as const).filter(
+      (k) => !short(raw?.[k]) && Array.isArray(raw?.uncertain) && raw.uncertain.includes(k),
+    ),
     region: short(raw?.region),
     scale: short(raw?.scale),
     period: short(raw?.period),
@@ -271,7 +277,7 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
       );
   }
   if (!answer && !blockers.length && plan.domain === 'custom') {
-    if (grid && has('eventMatch')) {
+    if (grid && has('eventMatch') && has('correlation')) {
       answer = change
         ? '可以检验占比增长较快的单元，是否也有更多' +
           event +
@@ -361,7 +367,7 @@ export function tableFromQuestion(
 }
 export function tablePlan(table: TableStudy, scope: Intent, source: Plan['source'], answer = ''): Plan {
   const { region, period, scale } = scope;
-  const intent = readIntent({ region, period, scale });
+  const intent = readIntent({ region, period, scale, uncertain: scope.uncertain });
   const p: Plan = {
     domain: 'custom',
     source,
@@ -371,7 +377,7 @@ export function tablePlan(table: TableStudy, scope: Intent, source: Plan['source
     selection: [],
     alternatives: [],
     steps: [{ id: 'correlation', enabled: true, label: steps.correlation }],
-    note: '按所选列在浏览器内计算。请先按研究范围筛选表格，每行的指标需对应同一地点和同一时段。',
+    note: '对齐与统计在浏览器内完成。日期不会自动转换时区，地区名称不会自动筛选观测对象。',
   };
   p.design = describe(p, intent, answer);
   return p;
@@ -381,9 +387,26 @@ function describeTable(t: TableStudy, intent: Intent, answer: string): Design {
   const chosen = pairOptions(variables).filter((p) => pairs.includes(p.id));
   const names = variables.join('、');
   const questions: string[] = [];
-  if (!intent.scale) questions.push('你希望按天、按月，还是按地区比较？');
-  if (!intent.period) questions.push('准备分析哪个时间段？');
+  if (!intent.region)
+    questions.push(
+      intent.uncertain?.includes('region')
+        ? '范围有待核实，请更正研究范围。'
+        : '还未指定地区，可按所选数据比较。',
+    );
+  if (!intent.scale)
+    questions.push(
+      intent.uncertain?.includes('scale')
+        ? '统计尺度尚未确定，请确认每行代表什么。'
+        : '未指定尺度。你希望按天、按月，还是按地区比较？',
+    );
+  if (!intent.period)
+    questions.push(
+      intent.uncertain?.includes('period')
+        ? '时段尚未确定，请确认后再按年份筛选。'
+        : '未指定时段。准备分析哪个时间段？',
+    );
   const blockers: string[] = [];
+  if (intent.uncertain?.length) blockers.push('有条件仍不确定，请先在「修改条件」中确认或明确清空。');
   if (!chosen.length) blockers.push('请至少勾选一组要比较的指标。');
   if (!methods.length) blockers.push('请至少勾选一种比较方法。');
   const example = chosen[0];
@@ -398,9 +421,7 @@ function describeTable(t: TableStudy, intent: Intent, answer: string): Design {
           : '从下方选择你关心的两项指标。',
     answer:
       short(answer, 300) ||
-      '可以把' +
-        names +
-        '放在同一张表里，两两比较。选择每列代表的具体数值和单位后再计算，单凭问题还不能判断它们的关系。',
+      '可以把' + names + '分别导入或放在同一张表里。先核对每列的单位，再按同一时间或对象配对。',
     paths: [],
     metrics: variables
       .filter((v) => used.has(v))

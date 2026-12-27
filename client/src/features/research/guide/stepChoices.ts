@@ -7,6 +7,8 @@ export function stepChoices(plan: Plan, initialRoles = plan.roles) {
   const active = new Set(plan.steps.filter((s) => s.enabled).map((s) => s.id));
   const available = new Set(active);
   const fixed = new Set<Step>();
+  for (const id of Object.keys(plan.paused ?? {}) as Step[])
+    if (['count', 'eventMatch', 'first', 'change', 'density'].includes(id)) available.add(id);
   const has = (id: Step) => active.has(id);
   const roles = new Set([...plan.roles, ...initialRoles].map((r) => r.id));
   const intent = plan.design?.intent;

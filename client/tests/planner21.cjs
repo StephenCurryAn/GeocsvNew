@@ -32,6 +32,7 @@ with MemoryFile() as f:
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+    p.on('dialog', (d) => d.accept());
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
     const ask = async (q) => {
@@ -44,12 +45,13 @@ with MemoryFile() as f:
       await p.locator('.guide-title').waitFor({ timeout: 40000 });
     };
     const attach = async (label, f) => {
-      const row = p.locator('.guide-role').filter({ hasText: label });
+      const row = p.locator('.guide-role').filter({ has: p.getByText(label, { exact: true }) });
       await row.locator('input[type=file]').setInputFiles(f);
       await row.getByText(/已绑定/).waitFor();
     };
     const execute = async () => {
       await p.getByLabel('方案标题').fill('Session 21 合成数据验收');
+      await p.locator('.prep-approval input').check();
       await p.getByText('确认并运行', { exact: true }).click();
       await p.locator('a.guide-result,[role=alert]').first().waitFor({ timeout: 60000 });
       const text = await p.locator('a.guide-result,[role=alert]').first().innerText();

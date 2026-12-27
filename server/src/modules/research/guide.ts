@@ -1,3 +1,4 @@
+import { editsScope, refineVariables, tableScope } from './tableScope';
 import {
   describe,
   readIntent,
@@ -245,6 +246,7 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   // Explanations must not toggle a method just because its name appears in a question.
   if (
     previous?.design &&
+    !(previous.table && editsScope(question)) &&
     /为什么|为何|什么意思|有什么区别|怎么理解|解释一下|如何计算|怎么算|哪里找|哪里下载|数据来源|需要哪些数据/.test(
       question,
     ) &&
@@ -293,14 +295,12 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   const table = columns ?? (!spatialInput ? previous?.table : undefined);
   if (table) {
     const same = previous?.table?.variables.join('|') === table.variables.join('|');
-    const timeUnit = question.match(/(?:按|逐|每)(?:天|日|月|年|周|小时)/)?.[0];
-    const unit = timeUnit || (same ? i.scale : question.includes(i.scale) ? i.scale : '');
-    const scope = readIntent({ region: i.region, period: i.period, scale: unit });
+    const scope = tableScope(question, i, previous?.table ? previous.design?.intent : undefined);
     let t = same && previous?.table ? previous.table : table;
     if (previous?.table && !columns) {
       const names = [...t.variables];
       const replace = q.match(
-        /(?:把|将)?([^，。？！,?]+?)(?:换成|替换为|改成|改用)([^，。？！,?]{1,24})[。！]?$/,
+        /(?:把|将)?([^，。？！,?]+?)(?:换成|替换为|改为|改成|改用)([^，。？！,?]{1,24})[。！]?$/,
       );
       const add = q.match(
         /^(?:再)?(?:加上|加|增加|加入|补充)(?:一个指标|一项指标|指标)?[ ：:]*([^，。？！,?]{1,24})[。！]?$/,
@@ -329,11 +329,12 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
         };
       t = { ...t, variables: names };
     }
+    if (previous?.table && !columns) t = refineVariables(t, question);
     const p = tablePlan(t, scope, suggestion ? 'model' : 'rules', unsafe ? '' : answer);
     if (
       same &&
       previous &&
-      i.region === previous.design?.intent.region &&
+      scope.region === previous.design?.intent.region &&
       previous.table?.variables.join('|') === t.variables.join('|')
     )
       p.title = previous.title;
@@ -441,7 +442,10 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   if (previous && previous.domain === domain && !previous.table) {
     if (!/巷道|街道|合计|全部/.test(q)) p.selection = previous.selection;
     if (domain === 'weifang' && !/20\d\d/.test(q)) p.year = previous.year;
-    if (domain === 'custom') p.title = previous.title;
+    if (domain === 'custom') {
+      p.title = previous.title;
+      p.paused = previous.paused;
+    }
     if (
       domain === 'chicago' &&
       !/热点|自相关|集聚|LISA/i.test(q) &&
@@ -598,6 +602,16 @@ function validateShape(raw: unknown): GuidePlan {
 export function validateGuide(raw: unknown, draft = false): GuidePlan {
   const p = validateShape(raw);
   const d = (raw as GuidePlan).design;
+  // Suspended choices are UI preferences only; the execution plan never depends on them.
+  const paused = (raw as GuidePlan).paused;
+  if (draft && paused && !p.table && p.domain === 'custom') {
+    p.paused = {};
+    for (const k of stepKeys) {
+      const ids = paused[k];
+      if (Array.isArray(ids) && !p.steps.some((s) => s.id === k))
+        p.paused[k] = stepKeys.filter((id) => ids.includes(id));
+    }
+  }
   p.design = describe(p, p.table ? p.design!.intent : readIntent(d?.intent), short(d?.answer, 300));
   if (!draft && p.design.blockers.length) throw Error(p.design.blockers.join(' '));
   return p;
@@ -785,7 +799,7 @@ export function createGuideRouter(pool: Pool) {
         generic,
         readIntent(
           plan.domain === 'custom'
-            ? { ...plan.design?.intent, region: '', scale: '', period: '', targetClass: '' }
+            ? { ...plan.design?.intent, region: '', scale: '', period: '', uncertain: [], targetClass: '' }
             : undefined,
         ),
       );

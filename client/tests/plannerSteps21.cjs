@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
   const browser = await chromium.launch({ channel: 'chrome' });
   const host = process.env.RESEARCH_HOST || 'http://127.0.0.1:5182';
   const p = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  p.on('dialog', (d) => d.accept());
   const errors = [];
   let plans = 0;
   p.setDefaultTimeout(36000);
@@ -55,6 +56,7 @@ const assert = require('node:assert/strict');
       ),
     });
     await p.getByText(/已绑定 · example/).waitFor();
+    await p.locator('.prep-approval input').check();
     await p.getByText('确认并运行', { exact: true }).click();
     await p.locator('.gs-results').waitFor();
     const text = await p.locator('.gs-results').innerText();

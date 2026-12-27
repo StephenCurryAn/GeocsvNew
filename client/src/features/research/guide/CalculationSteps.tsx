@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import { CircleHelp, ChevronDown } from 'lucide-react';
 import {
-  adjustPlan,
+  toggleStep,
   describe,
   pairOptions,
   readIntent,
-  updateSteps,
+  steps,
   type Plan,
   type Step,
   type TableStudy,
 } from './guideData';
 import { stepChoices, explainStep, comparisons } from './stepChoices';
-import { selectedPairs, selectedVariables, type ColumnSelection, type Comparison } from './observations';
+import { selectedPairs, type Comparison } from './observations';
 import './steps.css';
 
 function Help({ name, children }: { name: string; children: React.ReactNode }) {
@@ -31,21 +31,27 @@ function SpatialSteps({ plan, change }: { plan: Plan; change: (p: Plan) => void 
   const [initialRoles] = useState(plan.roles);
   const choices = stepChoices(plan, initialRoles);
   const optional = choices.filter((s) => !s.enabled);
+  const [last, remember] = useState<{ before: Plan; after: Plan; text: string }>();
+  function delta(a: Plan, b: Plan, id: Step) {
+    return a.steps
+      .filter((s) => s.enabled && s.id !== id && !b.steps.some((n) => n.id === s.id && n.enabled))
+      .map((s) => s.label);
+  }
   function toggle(id: Step, on: boolean) {
-    const updated =
-      on && (id === 'first' || id === 'change') ? adjustPlan(plan, id) : updateSteps(plan, id, on);
-    if (
-      !on &&
-      id !== 'correlation' &&
-      updated.domain === 'custom' &&
-      (updated.design?.metrics.length ?? 0) < 2 &&
-      updated.steps.some((s) => s.id === 'correlation')
-    ) {
-      change(updateSteps(updated, 'correlation', false));
-    } else change(updated);
+    const next = toggleStep(plan, id, on);
+    const removed = delta(plan, next, id),
+      added = delta(next, plan, id);
+    const info = [
+      (on ? '已启用' : '已暂停') + steps[id],
+      removed.length ? '同时暂停了' + removed.join('、') : '',
+      added.length ? '同步启用' + added.join('、') : '',
+    ].filter(Boolean);
+    remember({ before: plan, after: next, text: info.join('。') + '。' });
+    change(next);
   }
   function item(s: (typeof choices)[number], index: number) {
     const info = explainStep(plan, s.id);
+    const impact = editing && s.enabled && !s.fixed ? delta(plan, toggleStep(plan, s.id, false), s.id) : [];
     const automatic = s.id === 'join' || s.id === 'audit';
     return (
       <div className="gs-step" key={s.id}>
@@ -66,6 +72,10 @@ function SpatialSteps({ plan, change }: { plan: Plan; change: (p: Plan) => void 
             </span>
           </label>
           <p>{info.meaning}</p>
+          {!!impact.length && <small>取消后将同时暂停{impact.join('、')}。重新勾选可恢复兼容步骤。</small>}
+          {!s.enabled && plan.paused?.[s.id]?.length ? (
+            <small>勾回时一并恢复可用的{plan.paused[s.id]!.map((k) => steps[k]).join('、')}。</small>
+          ) : null}
           <Help name={s.label}>
             <p>
               <b>举个例子</b>
@@ -100,6 +110,20 @@ function SpatialSteps({ plan, change }: { plan: Plan; change: (p: Plan) => void 
           ? '勾选或取消步骤会同步调整数据清单。基础步骤和自动核对会保留，点击「确认并运行」才开始计算。'
           : '按顺序查看每一步。点「举例说明」了解术语、所需数据和结果。'}
       </small>
+      {last && plan.steps === last.after.steps && (
+        <div className="prep step-change" role="status">
+          {last.text}数据清单已同步。
+          <button
+            type="button"
+            onClick={() => {
+              change(last.before);
+              remember(undefined);
+            }}
+          >
+            撤销更改
+          </button>
+        </div>
+      )}
       <div className="guide-options gs-list">{choices.filter((s) => s.enabled).map(item)}</div>
       {editing && optional.length > 0 && (
         <>
@@ -162,8 +186,8 @@ function MethodExample({ method, table }: { method: 'pearson' | 'spearman'; tabl
 function TableSteps({ plan, table, change }: { plan: Plan; table: TableStudy; change: (p: Plan) => void }) {
   function update(table: TableStudy) {
     const next = { ...plan, table };
-    const design = describe(next, readIntent(plan.design?.intent), plan.design?.answer);
-    change({ ...next, design: { ...design, guidance: plan.design?.guidance } });
+    const design = describe(next, readIntent(plan.design?.intent));
+    change({ ...next, design });
   }
   return (
     <section className="gs-editor">
@@ -233,50 +257,6 @@ export function CalculationSteps({ plan, change }: { plan: Plan; change: (p: Pla
   );
 }
 
-export function ObservationColumns({
-  table,
-  cols,
-  value,
-  change,
-}: {
-  table: TableStudy;
-  cols: string[];
-  value: ColumnSelection;
-  change: (c: ColumnSelection) => void;
-}) {
-  function select(label: string, k: number) {
-    return (
-      <label key={k} className="guide-field">
-        {label}
-        <select
-          value={k < 0 ? value.key : value.values[k] || ''}
-          onChange={(e) => {
-            if (k < 0) change({ ...value, key: e.target.value });
-            else
-              change({
-                ...value,
-                values: table.variables.map((_, i) => (i === k ? e.target.value : value.values[i] || '')),
-              });
-          }}
-        >
-          <option value="">请选择</option>
-          {cols.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
-  }
-  return (
-    <div className="guide-fields">
-      {select('行标识（如日期）', -1)}
-      {selectedVariables(table).map((v) => select(v, table.variables.indexOf(v)))}
-    </div>
-  );
-}
-
 export function TableResults({ table, results }: { table: TableStudy; results: Comparison }) {
   return (
     <section className="guide-results gs-results" aria-live="polite">
@@ -287,7 +267,7 @@ export function TableResults({ table, results }: { table: TableStudy; results: C
             {r.left} 与 {r.right}
           </strong>
           <p>
-            使用「{r.xKey}」和「{r.yKey}」两列 · 有效 {r.n} 行，排除缺失或非数值 {r.missing} 行
+            使用「{r.xKey}」和「{r.yKey}」两列 · 有效 {r.n} 行，排除未配对 {r.missing} 行
           </p>
           {r.n < 3 ? (
             <p>有效记录不足 3 行，本次不报告系数。请核对所选列是否为数值，单位请写在表头。</p>
@@ -308,7 +288,7 @@ export function TableResults({ table, results }: { table: TableStudy; results: C
       ))}
       <small>
         正相关表示两项倾向于一起增减，负相关表示倾向于反向变化。系数接近 0
-        时，这种趋势不明显。未做显著性检验，不能据此判断因果。文件与结果仅保留在本页。
+        时，这种趋势不明显。未做显著性检验，不能据此判断因果。
       </small>
     </section>
   );

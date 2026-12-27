@@ -1,18 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useChats } from './useChats';
 import { PlannerShell } from './PlannerShell';
-import { CalculationSteps, ObservationColumns, TableResults } from './CalculationSteps';
-import {
-  checkColumns,
-  initialColumns,
-  compareRows,
-  type ColumnSelection,
-  type Comparison,
-} from './observations';
-import Papa from 'papaparse';
+import { CalculationSteps, TableResults } from './CalculationSteps';
+import { compareRows, type Comparison } from './observations';
+import { Sources } from './Sources';
+import { readSheet } from './readSheet';
+import { PrepareTables, Sample } from './PrepareTables';
+import { assign, emptyInputs, preview, type Inputs } from './prepare';
+import { spatialReview, filteredLedger, type SpatialData } from './spatialReview';
+import { makeReport } from './report';
+import { Records } from './Results';
+import './prepare.css';
 import { Proposal } from './Proposal';
 import {
   type Chat,
+  type Report,
   type AgentInfo,
   type AgentMode,
   requirements,
@@ -76,14 +78,15 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   const [mode, setMode] = useState<AgentMode>(() =>
     sessionStorage.getItem('geocsv.planner.local') === '1' ? 'local' : 'auto',
   );
-  const { chats, read, store, context, manage, notice, saving, legacy, importLegacy, importing } = useChats();
+  const { chats, read, store, saveResult, context, manage, notice, saving, legacy, importLegacy, importing } =
+    useChats();
   const [active, setActive] = useState<Chat>(emptyChat);
   const [assets, setAssets] = useState<Asset[]>();
   const [libraryFailed, setLibraryFailed] = useState(false);
   const plan = active.turns.at(-1)?.plan;
   const [templates, setTemplates] = useState<Template[]>([]);
   const [files, setFiles] = useState<Bound>({});
-  const missing = plan?.roles.filter((r) => !r.builtin && !files[r.id]).length || 0;
+
   const [cols, setCols] = useState<Columns>({});
   const [mapping, setMapping] = useState<Mapping>(mappings({}));
   const needsClass =
@@ -93,9 +96,87 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   const [out, setOut] = useState<Outcome[]>([]);
   const [saveName, setSaveName] = useState('');
   const [saved, setSaved] = useState(false);
-  const [observationFields, mapFields] = useState<ColumnSelection>({ key: '', values: [] });
+  const [inputs, setInputs] = useState<Inputs>(emptyInputs);
+  const [raw, setRaw] = useState<SpatialData>({});
+  const [date, setDate] = useState('');
+  const [approved, approve] = useState(false);
+  const [unsaved, setUnsaved] = useState<Report>();
+  const bound = inputs.sheets.length > 0 || Object.keys(files).length > 0;
+  const missing =
+    plan?.roles.filter((r) => !r.builtin && (r.id === 'observations' ? !inputs.sheets.length : !files[r.id]))
+      .length || 0;
+  const review = useMemo(
+    () =>
+      plan?.table && plan.design && inputs.sheets.length
+        ? preview(plan.table, plan.design.intent, inputs)
+        : undefined,
+    [plan, inputs],
+  );
+  const spatial = useMemo(
+    () => (plan?.domain === 'custom' && !plan.table ? spatialReview(plan, raw, mapping, date) : undefined),
+    [plan, raw, mapping, date],
+  );
   const [comparisons, report] = useState<Comparison>();
-  const tableIssue = plan?.table && files.observations ? checkColumns(plan.table, observationFields) : '';
+  const issue =
+    review?.issue ||
+    spatial?.issue ||
+    (needsClass ? '请核对类别编码' : '') ||
+    (plan?.alternatives.length && !plan.selection.length ? '请选择至少一个统计口径' : '');
+  const blocked = !!plan?.design?.blockers.length;
+  const completed = !!comparisons || !!out.length;
+  const ready = !blocked && !missing && !issue;
+  const custom = plan?.domain === 'custom';
+  const status = completed
+    ? unsaved
+      ? '完成 · 未保存'
+      : '运行完成'
+    : blocked
+      ? '方案待调整'
+      : missing
+        ? missing + ' 项数据待绑定'
+        : issue
+          ? '数据待核对'
+          : custom && !approved
+            ? '待确认处理规则'
+            : '可运行';
+  const protect = bound || !!unsaved || saving || !!busy;
+  useEffect(() => {
+    if (!protect) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [protect]);
+  function canLeave() {
+    return (
+      !(bound || unsaved) ||
+      window.confirm(
+        (unsaved ? '还有未保存的结果。' : '') +
+          '切换后会清除本页文件和字段绑定，已保存的运行记录仍在原对话中。继续吗？',
+      )
+    );
+  }
+  async function archive(record: Report) {
+    setUnsaved(record);
+    wait('保存运行记录');
+    try {
+      const saved = await saveResult(active.id, record);
+      setActive((c) =>
+        c.id === active.id
+          ? { ...c, results: [saved, ...(c.results ?? []).filter((r) => r.id !== saved.id)] }
+          : c,
+      );
+      setUnsaved(undefined);
+      fail('');
+    } catch (e) {
+      fail('结果未保存 · ' + (e as Error).message + '。可重试或下载摘要。');
+    } finally {
+      wait('');
+    }
+  }
+
   const actionable = !!plan && (plan.domain !== 'custom' || !!plan.table || !!plan.design?.metrics.length);
 
   useEffect(() => {
@@ -133,6 +214,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     store(chat, append);
   }
   function setPlan(next: Plan) {
+    approve(false);
+    if (plan?.table && next.table && next.table.variables.join('|') !== plan.table.variables.join('|'))
+      remap(next);
+
     const turn = active.turns.at(-1);
     if (!turn) return;
     if (next.domain !== 'custom') next = { ...next, design: describe(next, readIntent(next.design?.intent)) };
@@ -144,12 +229,24 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     fail('');
   }
   function resetFiles() {
-    mapFields({ key: '', values: [] });
+    setInputs(emptyInputs());
+    setRaw({});
+    setDate('');
+    approve(false);
+
     setFiles({});
     setCols({});
     setMapping(mappings({}));
   }
+  function remap(next: Plan) {
+    if (!next.table || !inputs.sheets.length) return;
+    const bindings = inputs.bindings.map((b, i) =>
+      next.table?.variables[i] === plan?.table?.variables[i] ? b : { ...b, field: '', unit: '' },
+    );
+    setInputs(assign(next.table, { ...inputs, bindings }, inputs.sheets));
+  }
   function open(c = emptyChat()) {
+    setUnsaved(undefined);
     // Lift old correlation-only drafts on read. No model request or database rewrite on open.
     const last = c.turns.at(-1);
     if (
@@ -177,6 +274,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     scrollToTurn();
   }
   async function restore(id?: string) {
+    if (!canLeave()) return;
     if (!id) {
       open();
       return;
@@ -193,6 +291,11 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   async function propose(input: string) {
     const question = input.trim();
     if (!question || busy) return;
+    if (unsaved) {
+      fail('请先重试保存或下载未保存的结果。');
+      return;
+    }
+
     wait('正在规划…');
     setPending(question);
     setQ('');
@@ -206,20 +309,16 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
         selected: plan?.roles.filter((r) => !!files[r.id]).map((r) => r.id),
         context: plan && mode !== 'local' ? await context(active.id) : undefined,
       });
-      const old = plan?.design?.intent,
-        now = next.design?.intent;
-      if (
-        plan?.table?.variables.join('|') !== next.table?.variables.join('|') ||
-        old?.region !== now?.region ||
-        old?.scale !== now?.scale ||
-        old?.period !== now?.period ||
-        (old?.cover && old.cover !== now?.cover) ||
-        (old?.event && old.event !== now?.event) ||
-        (old?.line && old.line !== now?.line) ||
-        (old?.point && old.point !== now?.point) ||
-        plan?.domain !== next.domain
-      )
+      const now = next.design?.intent;
+      approve(false);
+      if (plan?.domain !== next.domain || !!plan?.table !== !!next.table) {
+        if (bound && !canLeave()) {
+          setQ(question);
+          return;
+        }
         resetFiles();
+      } else if (next.table) remap(next);
+      // A changed scope invalidates approval, not the user's local files.
       if (now?.targetClass) setMapping((m) => ({ ...m, targetClass: now.targetClass }));
       saveChat({ ...active, turns: [...active.turns, { question, plan: next }] }, true);
       setOut([]);
@@ -269,7 +368,8 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       const json = await r.json();
       const file = new File([JSON.stringify(json)], '当前研究边界.geojson', { type: 'application/geo+json' });
       if (file.size > 40 * 1024 * 1024) throw Error('当前边界超过 40 MB，请使用裁剪后的边界文件');
-      const c = await columns(file, 'areas');
+      const c = await columns(file, 'areas', (rows) => setRaw((p) => ({ ...p, areas: rows })));
+      approve(false);
       setFiles((f) => ({ ...f, areas: file }));
       setCols((p) => ({ ...p, areas: c }));
       setMapping((m) => ({ ...m, code: 'code', name: 'name' }));
@@ -279,8 +379,29 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       wait('');
     }
   }
+  function updateInputs(next: Inputs) {
+    setInputs(next);
+    report(undefined);
+    approve(false);
+    fail('');
+  }
+  async function addSheets(files: File[]) {
+    if (!plan?.table || !files.length) return;
+    wait('读取数据表');
+    try {
+      if (inputs.sheets.length + files.length > 6) throw Error('最多同时导入 6 张表，请移除不用的表格');
+      const incoming = await Promise.all(files.map(readSheet));
+      updateInputs(assign(plan.table, inputs, [...inputs.sheets, ...incoming]));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait('');
+    }
+  }
   async function bind(role: Role, file?: File) {
     if (!file) return;
+    if (role === 'observations') return addSheets([file]);
+    approve(false);
     wait('核对文件');
     try {
       fail('');
@@ -296,10 +417,8 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
         ).test(file.name)
       )
         throw Error('文件格式不符合该角色要求');
-      if (role === 'observations' && file.size > 20 * 1024 * 1024)
-        throw Error('请先筛选研究范围，指标表不能超过 20 MB');
-      const c = await columns(file, role);
-      if (role === 'observations' && plan?.table) mapFields(initialColumns(plan.table, c));
+      const c = await columns(file, role, (rows) => setRaw((p) => ({ ...p, [role]: rows })));
+      if (role === 'eventTable') setDate(c.find((k) => /^(日期|批准日期|date|year|年份)$/i.test(k)) || '');
       const next = { ...cols, [role]: c };
       setCols(next);
       setFiles((f) => ({ ...f, [role]: file }));
@@ -323,6 +442,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     }
   }
   function unbind(role: Role) {
+    approve(false);
+    setRaw((p) => ({ ...p, [role]: undefined }));
+    if (role === 'eventTable') setDate('');
+
     const f = { ...files },
       c = { ...cols };
     delete f[role];
@@ -342,8 +465,8 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     });
   }
   async function run() {
-    if (!plan) return;
-    if (plan.roles.some((r) => !r.builtin && !files[r.id])) {
+    if (!plan || !ready || unsaved || (custom && !approved)) return;
+    if (missing) {
       fail('请补齐待绑定的数据角色');
       return;
     }
@@ -353,24 +476,56 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     wait('核对方案');
     try {
       const valid = await request<Plan>('/guide/confirm', { plan });
-      if (valid.table && files.observations) {
+      if (valid.table && review?.data) {
+        const data = review.data;
         wait('比较所选指标');
-        const parsed = Papa.parse<Record<string, string>>(await files.observations.text(), {
-          header: true,
-          skipEmptyLines: 'greedy',
-        });
-        if (parsed.errors.length || !parsed.data.length) throw Error('请检查 CSV 表头和各行列数');
-        report(compareRows(valid.table, observationFields, parsed.data));
+        const result = compareRows(valid.table, data.cols, data.rows).map((pair) => ({
+          ...pair,
+          xKey: data.details.find((d) => d.name === pair.left)!.field,
+          yKey: data.details.find((d) => d.name === pair.right)!.field,
+        }));
+        report(result);
+        const used = inputs.sheets.filter((s) => data.details.some((d) => d.id === s.id));
+        const notes = used.map(
+          (s) =>
+            s.name +
+            ' · 对齐列 ' +
+            [s.key, s.object].filter(Boolean).join(' + ') +
+            (s.sentinel ? ' · 缺失标记 ' + s.sentinel : ''),
+        );
+        await archive(
+          makeReport(
+            valid,
+            used.map((s) => s.name),
+            notes,
+            [],
+            data,
+            result,
+          ),
+        );
         requestAnimationFrame(() =>
           document.querySelector('.gs-results')?.scrollIntoView({ block: 'nearest' }),
         );
         return;
       }
+      const prepared: Bound = {};
+      for (const { id } of valid.roles) if (files[id]) prepared[id] = files[id];
+      if (prepared.eventTable && date && spatial?.events)
+        prepared.eventTable = filteredLedger(prepared.eventTable, spatial.events);
       const results =
         valid.domain === 'custom'
-          ? await executeCustom(valid, files, mapping, wait)
+          ? await executeCustom(valid, prepared, mapping, wait)
           : await executeBuiltin(valid, wait);
       setOut(results);
+      await archive(
+        makeReport(
+          valid,
+          valid.roles.flatMap((r) => (files[r.id] ? [files[r.id]!.name] : [])),
+          spatial?.details ?? [],
+          results,
+        ),
+      );
+
       window.requestAnimationFrame(() =>
         document.querySelector('.guide-results')?.scrollIntoView({ block: 'nearest' }),
       );
@@ -396,6 +551,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     }
   }
   function pickTemplate(t: Template) {
+    if (!canLeave()) return;
     const chat = emptyChat();
     const plan = { ...t.plan, steps: t.plan.steps.map((s) => ({ ...s, label: steps[s.id] })) };
     plan.design = describe(plan, readIntent(plan.design?.intent));
@@ -426,6 +582,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       open={restore}
       pick={pickTemplate}
       manage={async (item, settings) => {
+        if (!settings && active.id === item.id && !canLeave()) return;
         const ok = await manage(item, settings);
         if (ok && !settings && active.id === item.id) open();
       }}
@@ -447,7 +604,8 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       <fieldset
         disabled={!!busy}
         onChangeCapture={(event) => {
-          if ((event.target as Element).closest('.guide-save')) return;
+          if ((event.target as Element).closest('.guide-save,.prep-approval,.scope-editor')) return;
+          approve(false);
           if (out.length) setOut([]);
           report(undefined);
           fail('');
@@ -493,7 +651,12 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
         )}
         {plan && actionable && (
           <>
-            <Proposal plan={plan} change={setPlan} missing={missing} />
+            <Proposal plan={plan} change={setPlan} status={status} />
+            {!!active.results?.length && (
+              <a className="record-jump" href="#gp-records">
+                查看 {active.results.length} 条运行记录{custom && !bound ? ' · 重新计算需绑定文件' : ''} ↓
+              </a>
+            )}
             {plan.domain === 'weifang' && (
               <label className="guide-field">
                 台账年度
@@ -531,6 +694,16 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
             <CalculationSteps key={active.id + ':' + active.turns.length} plan={plan} change={setPlan} />
             <section id="gp-data" className={plan.domain === 'custom' ? '' : 'guide-ready'}>
               <h3>所需数据与来源</h3>
+              <Sources plan={plan} />
+              {custom && (
+                <p className="gp-note prep-risk">
+                  刷新或离开会清除本页绑定和预览。确认运行后，文件名、处理摘要与结果随对话保存在服务器，删除对话或到期后移除。
+                  {plan.table
+                    ? '本地 CSV 原文不上传，复算时需重新导入。'
+                    : '空间文件需上传计算，生成的研究项目单独保留。此处不备份原文件。'}
+                  数据集库中已有文件不受影响。
+                </p>
+              )}
               {plan.domain === 'custom' && (
                 <small>
                   {libraryFailed
@@ -571,9 +744,11 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                       <small className="gp-status">
                         {r.builtin
                           ? '已就绪'
-                          : files[r.id]
-                            ? '已绑定 · ' + files[r.id]?.name
-                            : '待绑定' + (assets && !options.length ? ' · 库中无同类上传文件' : '')}
+                          : r.id === 'observations' && inputs.sheets.length
+                            ? '已绑定 · ' + inputs.sheets.map((s) => s.name).join('、')
+                            : files[r.id]
+                              ? '已绑定 · ' + files[r.id]?.name
+                              : '待绑定' + (assets && !options.length ? ' · 库中无同类上传文件' : '')}
                       </small>
                       {!r.builtin && options.length > 0 && (
                         <select
@@ -599,16 +774,21 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => {
                           e.preventDefault();
-                          if (!busy) void bind(r.id, e.dataTransfer.files[0]);
+                          if (!busy)
+                            void (r.id === 'observations'
+                              ? addSheets([...e.dataTransfer.files])
+                              : bind(r.id, e.dataTransfer.files[0]));
                         }}
                       >
                         <label>
-                          {files[r.id] ? '更换' : '选择文件'}
+                          {r.id === 'observations' ? '添加 CSV' : files[r.id] ? '更换' : '选择文件'}
                           <input
                             type="file"
                             accept={accept[r.id]}
+                            multiple={r.id === 'observations'}
                             onChange={(e) => {
-                              void bind(r.id, e.target.files?.[0]);
+                              if (r.id === 'observations') void addSheets(Array.from(e.target.files || []));
+                              else void bind(r.id, e.target.files?.[0]);
                               e.target.value = '';
                             }}
                           />
@@ -619,14 +799,21 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                   </div>
                 );
               })}
-              {plan.table && cols.observations && (
-                <ObservationColumns
-                  table={plan.table}
-                  cols={cols.observations}
-                  value={observationFields}
-                  change={mapFields}
-                />
+              {plan.table && inputs.sheets.length > 0 && (
+                <PrepareTables table={plan.table} inputs={inputs} change={updateInputs} data={review?.data} />
               )}
+              {!plan.table &&
+                plan.roles.map(
+                  (r) =>
+                    raw[r.id] && (
+                      <details className="prep" key={r.id}>
+                        <summary>
+                          {r.label} · {raw[r.id]!.length} 行 · 预览字段
+                        </summary>
+                        <Sample fields={cols[r.id] || []} rows={raw[r.id]!} />
+                      </details>
+                    ),
+                )}
               {!plan.table && plan.domain === 'custom' && (
                 <div className="guide-fields">
                   {field('areas', 'code', '区域编码')}
@@ -640,6 +827,17 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                     </>
                   )}
                   {field('eventTable', 'eventId', '事件主键')}
+                  {raw.eventTable && plan.roles.some((r) => r.id === 'eventTable') && (
+                    <label className="guide-field">
+                      日期筛选列
+                      <select value={date} onChange={(e) => setDate(e.target.value)}>
+                        <option value="">已手工筛选</option>
+                        {cols.eventTable?.map((k) => (
+                          <option key={k}>{k}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   {field(
                     'eventTable',
                     'eventCode',
@@ -662,7 +860,14 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                       目标类别编码
                       <input
                         value={mapping.targetClass}
-                        onChange={(e) => setMapping({ ...mapping, targetClass: e.target.value })}
+                        onChange={(e) => {
+                          const targetClass = e.target.value;
+                          setMapping({ ...mapping, targetClass });
+                          setPlan({
+                            ...plan,
+                            design: describe(plan, readIntent({ ...plan.design?.intent, targetClass })),
+                          });
+                        }}
                       />
                     </label>
                   )}
@@ -677,11 +882,24 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                   )}
                 </div>
               )}
+              {custom && !plan.table && bound && (
+                <div className="prep">
+                  <h4>运行前核对</h4>
+                  {spatial?.details.map((p, i) => (
+                    <p key={i}>{p}</p>
+                  ))}
+                </div>
+              )}
+              {issue && <p className="gp-warning">{issue}</p>}
               <small>{plan.note}</small>
             </section>
             {!!plan.design?.questions.length && !comparisons && !out.length && (
               <section>
-                <h3>还需要确认</h3>
+                <h3>
+                  {plan.table && !plan.design.intent.uncertain?.length
+                    ? '未指定的条件（可选）'
+                    : '还需要确认'}
+                </h3>
                 {plan.design.questions.map((q) => (
                   <p key={q}>{q}</p>
                 ))}
@@ -733,39 +951,32 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
             ))}
           </section>
         )}
-        {actionable && !comparisons && (
-          <div className="guide-actions">
-            <span>
-              {out.length
-                ? '运行完成，可打开结果查看地图与指标'
-                : plan?.design?.blockers.length
-                  ? '请先解决方案中的限制'
-                  : missing
-                    ? '还需绑定 ' + missing + ' 项数据'
-                    : tableIssue
-                      ? tableIssue
-                      : needsClass
-                        ? '请按图例填写目标类别编码'
-                        : '核对口径后再运行'}
-            </span>
-            {plan && !out.length && (
+        {actionable && !completed && (
+          <>
+            {custom && ready && (
+              <label className="prep-approval">
+                <input type="checkbox" checked={approved} onChange={(e) => approve(e.target.checked)} />
+                已核对范围、年份、对象、单位与上述处理规则，确认使用这些数据
+              </label>
+            )}
+            <div className="guide-actions">
+              <span>{issue || status}</span>
               <button
+                type="button"
                 className="guide-primary"
-                disabled={
-                  !!busy ||
-                  !!missing ||
-                  !!needsClass ||
-                  !!tableIssue ||
-                  !!plan.design?.blockers.length ||
-                  (plan.alternatives.length > 0 && !plan.selection.length)
-                }
+                disabled={!!busy || !ready || !!unsaved || (custom && !approved)}
                 onClick={() => void run()}
               >
                 {busy || '确认并运行'}
               </button>
-            )}
-          </div>
+            </div>
+          </>
         )}
+        <Records
+          items={active.results ?? []}
+          unsaved={unsaved}
+          retry={() => unsaved && void archive(unsaved)}
+        />
       </fieldset>
     </PlannerShell>
   );

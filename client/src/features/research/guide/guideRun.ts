@@ -32,7 +32,11 @@ export type Mapping = {
   parentMetric: string;
 };
 export type Outcome = { label: string; url: string; runId: string; stats?: string };
-export async function columns(file: File, role: Role): Promise<string[]> {
+export async function columns(
+  file: File,
+  role: Role,
+  preview?: (rows: Record<string, unknown>[]) => void,
+): Promise<string[]> {
   if (['firstGrid', 'lastGrid', 'lines'].includes(role)) return [];
   const content = await file.text();
   let rows: Record<string, unknown>[];
@@ -57,6 +61,7 @@ export async function columns(file: File, role: Role): Promise<string[]> {
       throw Error(role === 'areas' ? '请选择面 GeoJSON' : '请选择点 GeoJSON 或 CSV');
     rows = features.map((f) => f.properties || {});
   }
+  preview?.(rows);
   return [...new Set(rows.slice(0, 200).flatMap(Object.keys))];
 }
 const find = (cols: string[] | undefined, re: RegExp) => cols?.find((k) => re.test(k)) || '';

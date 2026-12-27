@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMember } from '../identity';
-import { describe, readIntent, type Chat, type Turn } from './guideData';
+import { describe, readIntent, type Chat, type Report, type Turn } from './guideData';
 
 export type Summary = {
   id: string;
@@ -91,7 +91,7 @@ export function useChats() {
     const data = await api<Chat & Summary>('/' + id);
     revision.current.set(id, data.revision);
     note('');
-    return { id, turns: data.turns };
+    return { id, turns: data.turns, results: data.results };
   }
   function store(chat: Chat, append: boolean) {
     const turn = chat.turns.at(-1);
@@ -128,6 +128,12 @@ export function useChats() {
     saving,
     read,
     store,
+    async saveResult(id: string, record: Report) {
+      if (!(await tail.current)) throw Error('对话更改尚未保存');
+      const n = revision.current.get(id);
+      if (!n) throw Error('未找到对话版本');
+      return api<Report>('/' + id + '/results', 'POST', { ...record, revision: n });
+    },
     async context(id: string) {
       await tail.current;
       const n = revision.current.get(id);

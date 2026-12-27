@@ -72,6 +72,19 @@ test('research accounts isolate retained chats and revoke old sessions', { skip:
   await a('/chats/' + historyId + '?revision=1', 'DELETE');
   const short = await a(path, 'PUT', { revision: 0, turn });
   assert.ok(short.expires);
+  const record = {
+    revision: 1,
+    id: randomUUID(),
+    title: 'synthetic_test_only',
+    report: '合成数据 · 5 行有效',
+    projects: [],
+  };
+  await a(path + '/results', 'POST', record);
+  await a(path + '/results', 'POST', record);
+  assert.equal((await a(path)).results.length, 1);
+  await a(path + '/results', 'POST', { ...record, projects: ['javascript:bad'] }, 400);
+  await b(path + '/results', 'POST', { ...record, id: randomUUID() }, 409);
+
   await a(path, 'PUT', { revision: 1, keep: true }, 400);
   const password = randomUUID(),
     name = '南京研究员';
@@ -86,6 +99,7 @@ test('research accounts isolate retained chats and revoke old sessions', { skip:
   await c('/account/login', 'POST', { name, password: randomUUID() }, 401);
   await c('/account/login', 'POST', { name, password });
   assert.equal((await c(path)).turns.length, 1);
+  assert.equal((await c(path)).results[0].report, record.report);
   assert.equal((await a(path, 'PUT', { revision: 1, keep: true, title: '长期' })).expires, null);
   await c(path, 'PUT', { revision: 1, turn, append: true }, 409);
   assert.equal((await c(path)).title, '长期');
@@ -95,6 +109,7 @@ test('research accounts isolate retained chats and revoke old sessions', { skip:
   await pool.query("UPDATE geocsv_chats SET expires=now()-interval '1 day' WHERE id=$1", [id]);
   await a(path, 'GET', undefined, 404);
   await a(path, 'PUT', { revision: 3, keep: true }, 409);
+  await a(path + '/results', 'POST', { ...record, revision: 3 }, 409);
   assert.equal((await a('/chats')).length, 1);
   const next = randomUUID();
   await a('/account/password', 'POST', { current: password, password: next });

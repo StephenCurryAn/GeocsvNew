@@ -71,3 +71,48 @@ test('a measured column in a CSV does not require rebuilding a spatial layer', (
     ['observations'],
   );
 });
+
+test('conditions stay synchronized through source questions, corrections and uncertainty', () => {
+  for (const city of ['六安市', '海口市']) {
+    const start = ruleGuide(q.replace('六安市', city));
+    start.table.pairs = ['0-2', '1-2'];
+    start.table.methods = ['spearman'];
+    const next = ruleGuide(
+      '按天、' + city + '城区、2022全年、日均PM2.5，数据来源有哪些？',
+      validateGuide(start, true),
+      { scale: '乡镇', region: city, answer: '收到' },
+    );
+    const checked = validateGuide(next);
+    assert.equal(checked.design.intent.region, city + '城区');
+    assert.equal(checked.design.intent.scale, '按天');
+    assert.equal(checked.design.intent.period, '2022 年');
+    assert.deepEqual(checked.design.questions, []);
+    assert.deepEqual(checked.table.variables, ['气温', '降雨', '日均PM2.5']);
+    const fixed = ruleGuide('更正为2023年，按月，全市，改用月均PM10', checked);
+    assert.equal(fixed.design.intent.region, city);
+    assert.equal(fixed.design.intent.period, '2023 年');
+    assert.equal(fixed.design.intent.scale, '按月');
+    assert.deepEqual(fixed.table.pairs, start.table.pairs);
+    assert.equal(fixed.table.variables[2], '月均PM10');
+    const maybe = ruleGuide('年份还没定', fixed);
+    assert.throws(() => validateGuide(maybe), /不确定/);
+    const confirmed = ruleGuide('改为2021年', validateGuide(maybe, true));
+    assert.deepEqual(validateGuide(confirmed).design.questions, []);
+  }
+});
+
+test('older conversations recover missing table conditions without modifying the choices', () => {
+  const { restoreTableScope } = require('../src/modules/research/tableScope');
+  const plan = ruleGuide(q);
+  plan.table.methods = ['spearman'];
+  delete plan.design.intent.uncertain;
+  const turns = [
+    { question: q, plan },
+    { question: '按天、六安市城区、2022全年、日均PM2.5，哪里下载？', plan },
+  ];
+  restoreTableScope(turns);
+  assert.deepEqual(turns[1].plan.design.questions, []);
+  assert.deepEqual(turns[1].plan.table.methods, ['spearman']);
+  assert.equal(turns[1].plan.table.variables[2], '日均PM2.5');
+  assert.equal(turns[0].plan.table.variables[2], '空气质量');
+});

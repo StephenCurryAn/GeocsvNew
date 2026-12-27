@@ -1,0 +1,207 @@
+.gp .gp-turn fieldset,
+.gp .gp-turn fieldset > *,
+.gp .prep,
+.gp #gp-data {
+  min-width: 0;
+  max-width: 100%;
+}
+.gp .gp-turn fieldset {
+  grid-template-columns: minmax(0, 1fr);
+}
+.gp .prep {
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.gp .prep p,
+.gp .prep-risk {
+  font-size: 13px;
+  margin: 6px 0;
+  color: var(--secondary);
+}
+.gp .prep summary,
+.gp .prep a,
+.gp .record-jump {
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.gp .prep summary {
+  padding: 8px 0;
+}
+.gp .prep a:hover,
+.gp .record-jump:hover {
+  text-decoration: underline;
+}
+.gp .prep b {
+  font-weight: 600;
+}
+.gp .prep h4 {
+  font: 600 16px/1.6 var(--font-atlas-serif);
+  margin: 25px 0 8px;
+}
+.gp .prep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+.gp .prep-grid label {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.gp .prep-grid :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--ink);
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  border-radius: 3px;
+  min-height: 34px;
+}
+.gp .prep-bind,
+.gp .prep-sheet,
+.gp .prep-detail,
+.gp .sources > div,
+.gp .records details {
+  border-top: 1px solid var(--border);
+  padding: 12px 0 6px;
+}
+.gp .prep-scroll {
+  overflow: auto;
+  margin: 8px 0 15px;
+  max-width: 100%;
+  background: var(--surface);
+}
+.gp .prep-scroll table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-size: 13px;
+  min-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.gp .prep-scroll :is(th, td) {
+  padding: 5px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.gp .prep-scroll th {
+  color: var(--accent);
+  font-weight: 550;
+}
+.gp .prep-head,
+.gp .step-change {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gp .step-change,
+.gp .prep-risk,
+.gp .prep-approval,
+.gp .record-text {
+  padding: 12px 14px;
+  background: var(--surface);
+  border-left: 2px solid var(--accent);
+}
+.gp .prep-risk {
+  border-color: var(--rubric);
+  margin: 10px 0 14px;
+}
+.gp .prep-approval {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.gp .prep-approval input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-self: center;
+}
+.gp .step-change {
+  font-size: 13px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.gp .prep button {
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 13px;
+  padding: 5px 10px;
+  min-height: 32px;
+}
+.gp .prep button:hover {
+  border-color: var(--accent);
+}
+.gp .prep [role='alert'] {
+  color: var(--rubric);
+}
+.gp .record-text {
+  white-space: pre-wrap;
+  line-height: 1.9;
+  font-size: 13px;
+  margin: 5px 0 12px;
+}
+.gp .scope-editor form {
+  padding: 8px 0;
+}
+.gp .scope-editor > button {
+  border: 0;
+  padding: 0;
+  min-height: 20px;
+}
+.gp .records {
+  scroll-margin-top: 24px;
+}
+.gp .gp-status {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .gp .prep-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gp .prep-head b {
+    max-width: 100%;
+  }
+  .gp .step-change {
+    position: static;
+  }
+  .gp .prep-grid :is(select, input) {
+    min-height: 40px;
+  }
+}
+
+.gp .scope-shortcuts {
+  display: flex;
+  gap: 8px 24px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gp .scope-shortcuts > button {
+  color: var(--accent);
+  font-size: 13px;
+  min-height: 24px;
+  padding: 0;
+}
+.gp .prep summary:focus-visible,
+.gp .scope-shortcuts button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.gp .records details details {
+  border: 0;
+  padding: 3px 0;
+}

@@ -1,3 +1,4 @@
+import { restoreTableScope } from './tableScope';
 import { Router } from 'express';
 import type { Pool } from 'pg';
 
@@ -56,6 +57,38 @@ export function conversations(pool: Pool) {
     );
     res.json({ ok: true });
   });
+  // Store a read-only report, never source rows or a caller-provided navigation URL.
+  r.post('/:id/results', async (req, res) => {
+    const { id, revision, title, report, projects } = req.body ?? {};
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    if (
+      typeof id !== 'string' ||
+      !uuid.test(id) ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1 ||
+      typeof title !== 'string' ||
+      !title.trim() ||
+      title.length > 100 ||
+      typeof report !== 'string' ||
+      !report.trim() ||
+      report.length > 24000 ||
+      !Array.isArray(projects) ||
+      projects.length > 10 ||
+      projects.some((v) => typeof v !== 'string' || !uuid.test(v))
+    )
+      return res.status(400).json({ error: '结果摘要格式或长度不符合要求' });
+    const saved = await pool.query(
+      `INSERT INTO geocsv_chat_results(owner_id,chat_id,id,title,report,projects)
+      SELECT owner_id,id,$4,$5,$6,$7::jsonb FROM geocsv_chats WHERE ` +
+        scoped +
+        ` AND id=$2 AND revision=$3
+      ON CONFLICT(owner_id,chat_id,id) DO UPDATE SET id=excluded.id
+      RETURNING id,created,title,report,projects`,
+      [res.locals.owner, req.params.id, revision, id, title, report, JSON.stringify(projects)],
+    );
+    if (!saved.rowCount) return res.status(409).json(stale);
+    res.json(saved.rows[0]);
+  });
   r.get('/:id', async (req, res) => {
     const item = (
       await pool.query('SELECT ' + summary + ',turns FROM geocsv_chats WHERE ' + scoped + ' AND id=$2', [
@@ -64,6 +97,13 @@ export function conversations(pool: Pool) {
       ])
     ).rows[0];
     if (!item) return res.status(404).json(stale);
+    restoreTableScope(item.turns);
+    item.results = (
+      await pool.query(
+        'SELECT id,created,title,report,projects FROM geocsv_chat_results WHERE owner_id=$1 AND chat_id=$2 ORDER BY created DESC',
+        [res.locals.owner, req.params.id],
+      )
+    ).rows;
     res.json(item);
   });
   r.delete('/:id', async (req, res) => {

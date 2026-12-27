@@ -109,6 +109,48 @@ function withDesign(plan: Plan, next: Plan, design: Design): Plan {
     };
   return { ...next, design };
 }
+
+// Pauses are editing preferences only. Roles and execution always come from the active steps.
+export function toggleStep(plan: Plan, id: Step, on: boolean) {
+  const paused = { ...plan.paused };
+  const active = (p: Plan, k: Step) => p.steps.some((s) => s.enabled && s.id === k);
+  let next = on && (id === 'first' || id === 'change') ? adjustPlan(plan, id) : updateSteps(plan, id, on);
+  if (
+    !on &&
+    id !== 'correlation' &&
+    next.domain === 'custom' &&
+    (next.design?.metrics.filter((m) => m.field).length ?? 0) < 2 &&
+    active(next, 'correlation')
+  )
+    next = updateSteps(next, 'correlation', false);
+  if (!on) {
+    paused[id] = plan.steps
+      .filter((s) => s.enabled && s.id !== id && !active(next, s.id) && s.id !== 'join' && s.id !== 'audit')
+      .map((s) => s.id);
+  } else {
+    for (const key of paused[id] ?? []) {
+      if (
+        key === 'correlation' &&
+        ((next.design?.metrics.filter((m) => m.field).length ?? 0) < 2 || active(next, 'scaleCompare'))
+      )
+        continue;
+      if (
+        key === 'scaleCompare' &&
+        (active(next, 'correlation') ||
+          active(next, 'first') ||
+          active(next, 'change') ||
+          active(next, 'density'))
+      )
+        continue;
+      if (['correlation', 'rate', 'rollup', 'scaleCompare'].includes(key))
+        next = updateSteps(next, key, true);
+    }
+    delete paused[id];
+    if (id === 'change') delete paused.first;
+    if (id === 'first') delete paused.change;
+  }
+  return { ...next, paused };
+}
 export async function request<T>(url: string, body?: unknown): Promise<T> {
   const form = body instanceof FormData;
   const response = await fetch('/api/research/regions' + url, {
@@ -129,14 +171,15 @@ export function openPlanner(question = '', runId?: string) {
   location.assign('?studio&planner' + (runId ? '&run=' + encodeURIComponent(runId) : ''));
 }
 export type Turn = { question: string; plan: Plan };
-export type Chat = { id: string; turns: Turn[] };
+export type Report = { id: string; title: string; report: string; projects: string[]; created: string };
+export type Chat = { id: string; turns: Turn[]; results?: Report[] };
 export function requirements(id: Role, d?: Design): string {
   const i = d?.intent;
   const sources: Record<Role, string> = {
     observations:
-      'CSV · 每行代表一次观测，例如一天或一个地区。用日期或编号区分行，' +
+      'CSV · 可分别添加多份。用日期或编号对齐，' +
       (d?.metrics.map((m) => m.name).join('、') || '各指标') +
-      '分别放在不同数值列。每列统一单位，缺失值留空。请提前筛选时间范围。',
+      '可来自不同文件。每列统一单位，缺失值留空。',
     areas: '面 GeoJSON · 唯一区域编码、名称、WGS84 边界。建议向当地自然资源或民政部门核实区划版本。',
     parentAreas: '面 GeoJSON · 上级编码、名称和对照指标。与子级使用同版区划。',
     eventTable:
