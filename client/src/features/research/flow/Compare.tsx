@@ -28,6 +28,8 @@ import {
 } from './model';
 
 export function BranchCompare({
+  period,
+  runId,
   schema,
   pairIds,
   onPairChange,
@@ -44,6 +46,8 @@ export function BranchCompare({
   apply,
   back,
 }: {
+  period: ReturnType<typeof import('../studyScope').studyPeriod>;
+  runId: string;
   schema?: DataField[];
   pairIds?: string[];
   onPairChange?: (ids: string[]) => void;
@@ -163,11 +167,16 @@ export function BranchCompare({
           disabled={!ready}
           onClick={() =>
             download('分支对比', {
+              period,
+              runId,
+              category: categoryKey,
               focus: focus.code,
               branches: both.map((n, i) => ({
                 plan: n.params,
                 filter: sourceOf(n),
                 artifact: outputs[n.id].id,
+                sampleCount: outputs[n.id].count,
+                groupCount: pair[i]?.codes.length ?? 0,
                 cell: pair[i],
               })),
               members: delta,

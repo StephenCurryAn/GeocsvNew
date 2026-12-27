@@ -1,3 +1,4 @@
+import { formExample, formInputs } from './shared/formArchive';
 import { agentInfo } from './researchAgent';
 import { semanticAvailable } from './copilotSemantic';
 import { contextualize, compile, evidence } from './copilot';
@@ -67,6 +68,43 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
     }
     res.status(400).json({ error: e instanceof Error ? e.message : '工作流处理失败' });
   };
+  // Copy only the pinned measurements. No public outputs, conversations or findings are reused.
+  router.post('/research/examples/form/copy', researchLocalAccess, async (req, res) => {
+    try {
+      if (!res.locals.owner) throw new HttpError(401, '请刷新以建立研究会话');
+      await ready();
+      const graph = validateGraph(req.body?.graph, []);
+      const id = randomUUID();
+      const binding = {
+        title: '潍坊 · 建成空间演变（个人副本）',
+        archivedFrom: formExample,
+        ...formInputs,
+      };
+      const result = await pool.query(
+        `WITH source AS (
+          SELECT u.unit_code,u.metrics,u.geom FROM geocsv_research_units u
+          JOIN geocsv_research_runs r ON r.id=u.run_id WHERE r.id=$1 AND r.status='succeeded'
+        ), copy AS (
+          INSERT INTO geocsv_research_runs(id,status,progress,owner_id,completed_at,binding,is_public)
+          SELECT $2,'succeeded',100,$3,now(),$4,false WHERE (SELECT count(*) FROM source)=122
+          RETURNING id
+        ), units AS (
+          INSERT INTO geocsv_research_units(run_id,unit_code,metrics,geom)
+          SELECT copy.id,source.unit_code,source.metrics,source.geom FROM copy CROSS JOIN source
+        )
+        INSERT INTO geocsv_research_flows(run_id,graph,revision) SELECT id,$5,1 FROM copy`,
+        [formExample, id, res.locals.owner, binding, graph],
+      );
+      if (!result.rowCount)
+        throw new HttpError(
+          409,
+          '本机缺少完整的公共归档。仍可浏览快照，或在数据集库绑定三期覆被和路网后计算。',
+        );
+      res.status(201).json({ runId: id });
+    } catch (e) {
+      respond(res, e);
+    }
+  });
   router.get('/research/flows', async (_req, res) => {
     try {
       await ready();

@@ -1,3 +1,7 @@
+import { formInputs, roadVintage } from '../../../../server/src/modules/research/shared/formArchive.ts';
+import { ArchiveFlow } from './ArchiveFlow';
+import { selectionLabel, studyPeriod } from './studyScope';
+import './studyScope.css';
 import { AccountProvider, AccountButton } from './Account';
 import { binMethods, type BinMethod } from './pivot';
 import { openPlanner } from './guide/guideData';
@@ -14,6 +18,7 @@ import {
   ChevronUp,
   Columns2,
   Download,
+  Upload,
   Eye,
   EyeOff,
   Grid2X2,
@@ -66,10 +71,13 @@ import { loadReview, type Shot } from './scenes/model';
 const Scenes = lazy(() => import('./scenes/Scenes'));
 const FlowEditor = lazy(() => import('./flow/Workflow'));
 const requested = new URLSearchParams(location.search).get('run');
+const publicExample = !requested && new URLSearchParams(location.search).has('example');
+const knowledge = new URLSearchParams(location.search).has('knowledge');
 const atlas = new URLSearchParams(location.search).get('atlas');
 
 import { packFor, warmed, type Run } from './studyData';
 type Finding = {
+  context?: Shot['context'];
   branch?: string;
   artifact?: string;
   plan: Plan;
@@ -86,22 +94,22 @@ type Finding = {
 const methods: Record<keyof typeof fields, string> = {
   base: '2018 年建成像元占三期共同有效像元的比例。',
   edge: '2018 年建成与非建成像元的内部水平及垂直交界长度除以有效面积。',
-  road: '选定车行道路的面内长度除以参考面积。OSM 记录截至 2025 年。',
+  road: '选定车行道路的面内长度除以参考面积。',
   junction: '至少有 3 个不同邻点的内部道路共节点数除以面积。',
   distance: '从质心或面内代表点到最近国省道的直线距离，保留县外候选道路。',
   shareChange: '2023 年建成占比减去 2018 年占比，保留正负方向。',
 };
 const descriptions = [
   '街镇参考面 · 122 个单元',
-  '土地覆被 · 2018 / 2020 / 2023',
-  'OSM 车行路网 · 2025-01-01',
+  '土地覆被 · ' + formInputs.years.join(' / '),
+  'OSM 车行路网 · ' + roadVintage + '-01-01',
 ];
 const tabs = ['交叉透视', '街镇明细', '分析流程'];
 const blank: Run = { status: 'idle', progress: 0 };
-async function requestRun(start = false): Promise<Run> {
+async function requestRun(start = false, id = requested): Promise<Run> {
   const response = await fetch(
     '/api/research/' +
-      (start ? 'run' : requested ? 'status?excludeGeometry=1&id=' + encodeURIComponent(requested) : 'status'),
+      (start ? 'run' : id ? 'status?excludeGeometry=1&id=' + encodeURIComponent(id) : 'status'),
     {
       method: start ? 'POST' : 'GET',
       cache: 'no-store',
@@ -161,12 +169,13 @@ function AnalysisStudio() {
   const [review, restoreReview] = useState<Shot>();
   const pollKey = requested || run.runId;
   useEffect(() => {
+    if (publicExample && !pollKey) return;
     let closed = false,
       timer: number;
     async function poll() {
       try {
         const ready = requested ? await warmed(requested) : undefined;
-        const next = ready?.run ?? (await requestRun());
+        const next = ready?.run ?? (await requestRun(false, publicExample ? pollKey : undefined));
         if (closed) return;
         if (requested && next.status === 'succeeded') {
           const query = new URLSearchParams(location.search);
@@ -291,7 +300,9 @@ function Workspace({
           : defaultView,
     );
   const clusterKey = run.binding?.project?.lisaKey;
+  const pinned = run.binding?.archivedFrom ? new URLSearchParams(location.search).get('focus') : undefined;
   const firstCode =
+    seed.rows.find((u) => u.code === pinned)?.code ??
     (clusterKey
       ? seed.rows.find((u) => String(u[clusterKey as keyof typeof u]) === 'HH')?.code
       : undefined) ??
@@ -299,12 +310,13 @@ function Workspace({
     seed.rows.find((u) => u.code === '370724113')?.code ??
     seed.rows[0].code;
   const binding = run.binding;
+  const dates = studyPeriod(binding);
   const region = binding?.mode === 'region' ? (binding as unknown as Region) : undefined;
   const title = binding?.title || '潍坊市',
-    years = binding?.years || [2018, 2020, 2023];
+    years = binding?.years || formInputs.years;
   const [scope, setScope] = useState<string[]>(),
     [returnBranch, rememberBranch] = useState<string>();
-  const [evidenceKey, research] = useState(0),
+  const [evidenceKey, research] = useState(knowledge ? 1 : 0),
     [templates, launch] = useState(0);
   const [restoreKey, refresh] = useState(0);
   const [immersive, expand] = useState(atlas !== null);
@@ -312,7 +324,7 @@ function Workspace({
     [active, highlight] = useState(false),
     [brush, frame] = useState<string[]>([]);
   const [left, openL] = useState(innerWidth >= 1000),
-    [right, openR] = useState(innerWidth >= 800),
+    [right, openR] = useState(knowledge || innerWidth > 950),
     [bottom, openB] = useState(true);
   const [compare, split] = useState(false),
     [tab, setTab] = useState(0),
@@ -378,6 +390,7 @@ function Workspace({
     frame([]);
   };
   const reset = () => {
+    query('');
     highlight(false);
     frame([]);
   };
@@ -404,8 +417,6 @@ function Workspace({
       onPick(q?.includes('柳山镇') ? (rows.find((x) => x.name === '柳山镇') ?? focus) : focus);
     if (action === 'compare') {
       split(true);
-      highlight(true);
-      frame([]);
     }
     if (action === 'explain') open('口径与血缘');
   }
@@ -443,7 +454,8 @@ function Workspace({
     artifact?: string,
     extra?: Partial<Shot>,
   ) {
-    if (!flowId || !units.length) return;
+    if (!flowId) return open('保存发现');
+    if (!units.length) return void toast.warning('当前没有可保存的样本');
     const m = [...maps][0];
     const camera = m && {
       center: m.getCenter().toArray(),
@@ -495,7 +507,18 @@ function Workspace({
     if (f.camera) window.setTimeout(() => maps.forEach((m) => m.jumpTo(f.camera!)), 420);
   }
   const list = brush.length ? rows.filter((u) => brush.includes(u.code)) : active ? cell.list : rows;
+  const visibleRows = list.filter((u) => (u.name + u.county).includes(search));
+  const selection = selectionLabel(
+    plan.k,
+    !!(plan.rowBins || plan.colBins),
+    active,
+    brush.length,
+    rows.length,
+    cell.list.length,
+    compare ? [selections[3].size, selections[4].size] : undefined,
+  );
   function exportRows() {
+    if (!visibleRows.length) return void toast.info('搜索无匹配单元，请清空搜索后再导出');
     const outputFields = binding?.fields?.length
       ? binding.fields.filter((f) => f.label !== '区域名称')
       : metrics.map((k) => ({ key: k, label: fields[k][0], unit: fields[k][1] }));
@@ -505,15 +528,29 @@ function Workspace({
         '县区',
         '单元名称',
         ...outputFields.map((f) => [f.label, f.unit].filter(Boolean).join(' / ')),
+        '研究版本',
+        '时间与限制',
+        '透视样本数',
+        '当前范围',
+        '定位单元',
+        '明细搜索',
+        '导出样本数',
+        '透视参数',
       ],
-      ...list
-        .filter((u) => (u.name + u.county).includes(search))
-        .map((u) => [
-          u.code,
-          u.county,
-          u.name,
-          ...outputFields.map((f) => u[f.key as keyof typeof fields] ?? ''),
-        ]),
+      ...visibleRows.map((u) => [
+        u.code,
+        u.county,
+        u.name,
+        ...outputFields.map((f) => u[f.key as keyof typeof fields] ?? ''),
+        runRef,
+        dates.label,
+        rows.length,
+        selection.label,
+        focus.code,
+        search,
+        visibleRows.length,
+        JSON.stringify(plan),
+      ]),
     ];
     const file = new Blob(
       [
@@ -584,13 +621,15 @@ function Workspace({
     ? '计算中 ' + run.progress + '%'
     : snapshot
       ? '本地发现'
-      : run.rows
-        ? region
-          ? '区域统计'
-          : binding?.mode === 'join'
-            ? '挂接结果'
-            : '实算结果'
-        : '指标快照';
+      : binding?.archivedFrom
+        ? '个人副本'
+        : run.rows
+          ? region
+            ? '区域统计'
+            : binding?.mode === 'join'
+              ? '挂接结果'
+              : '实算结果'
+          : '指标快照';
   const layers =
     left && !immersive ? (
       <aside className="rs-left rs-scroll">
@@ -823,6 +862,8 @@ function Workspace({
           {!binding?.generic && <button onClick={() => open('形态测度')}>指标与模型</button>}
           <button
             onClick={() => {
+              if (!flowId) return open('知识资料');
+              if (innerWidth < 1000) openL(false);
               openR(true);
               research((v) => v + 1);
             }}
@@ -844,6 +885,7 @@ function Workspace({
       </aside>
     ) : null;
   const launchTemplates = () => {
+    if (!flowId) return open('流程画布');
     open('');
     expand(false);
     launch((v) => v + 1);
@@ -908,12 +950,12 @@ function Workspace({
             <button onClick={() => location.assign('?studio&scenes')}>场景应用</button>
           </nav>
           <div className="rs-title">
-            {title} <small>{!binding?.generic && years[0] + ' — ' + years[2]}</small>
+            {title} <small>{dates.window}</small>
           </div>
           <div className="rs-head-end">
             <AccountButton />{' '}
-            <button className="rs-import" onClick={() => open('导入数据')}>
-              导入数据
+            <button className="rs-import" title="导入数据" onClick={() => open('导入数据')}>
+              <Upload /> 导入数据
             </button>
             <span className="rs-state">
               <i />
@@ -928,7 +970,11 @@ function Workspace({
             <button title="图层与样式" disabled={immersive} onClick={() => openL(!left)}>
               <PanelLeft />
             </button>
-            <button title="研究助手" disabled={immersive} onClick={() => openR(!right)}>
+            <button
+              title={flowId ? '研究助手' : '查看知识资料'}
+              disabled={immersive}
+              onClick={() => (flowId ? openR(!right) : open('知识资料'))}
+            >
               <PanelRight />
             </button>
           </div>
@@ -980,10 +1026,6 @@ function Workspace({
                         className={compare ? 'on' : ''}
                         onClick={() => {
                           split(!compare);
-                          if (!compare) {
-                            frame([]);
-                            highlight(true);
-                          }
                         }}
                       >
                         <Columns2 /> 双屏
@@ -1026,8 +1068,8 @@ function Workspace({
                             (brush.length
                               ? '框选 ' + brush.length
                               : active
-                                ? data[k].cell(focus).list.length
-                                : rows.length) +
+                                ? '同组 ' + data[k].cell(focus).list.length
+                                : '全域 ' + rows.length) +
                             ' 个街镇'
                           : undefined
                       }
@@ -1121,7 +1163,7 @@ function Workspace({
                   )}
                   <div className="rs-readout">
                     <Crosshair />
-                    <strong>{focus.name}</strong>
+                    <strong>定位 · {focus.name}</strong>
                     <span>
                       {time >= 0 ? years[time] + ' ' : ''}
                       {fields[metric][0]}
@@ -1129,11 +1171,26 @@ function Workspace({
                     <b>{signed(point[metric], metric)}</b>
                     {fields[metric][1]}
                     {(active || brush.length > 0) && (
-                      <button title="恢复全市" onClick={reset}>
+                      <button title="清除地图与明细筛选" onClick={reset}>
                         <X />
                       </button>
                     )}
                   </div>
+                </div>
+                <div className="study-scope" role="status">
+                  <span>
+                    <b>{selection.sides || selection.scope}</b> · 透视基于全部 {rows.length} · 明细
+                    {active && compare ? '跟随 ' + plan.k + ' 分位' : ''} {visibleRows.length}
+                    {search ? '（仅明细搜索）' : ''}
+                  </span>
+                  <button
+                    disabled={!active && !brush.length && !search}
+                    onClick={reset}
+                    title="清除两侧同组高亮、框选和明细搜索，保留定位和视角"
+                  >
+                    恢复全域
+                  </button>
+                  <span>{dates.label}</span>
                 </div>
                 <section className={'rs-dock' + (bottom ? '' : ' closed')}>
                   <div className="rs-row rs-tabbar">
@@ -1171,7 +1228,7 @@ function Workspace({
                       {tab === 0 && (
                         <>
                           <PlanBar plan={plan} set={apply} />
-                          <Matrix data={current} plan={plan} selected={cell.id} pick={onPick} />
+                          <Matrix data={current} plan={plan} selected={active ? cell.id : ''} pick={onPick} />
                         </>
                       )}
                       {tab === 1 && (
@@ -1183,14 +1240,7 @@ function Workspace({
                               value={search}
                               onChange={(e) => query(e.target.value)}
                             />
-                            <button
-                              onClick={() => {
-                                reset();
-                                query('');
-                              }}
-                            >
-                              恢复全市
-                            </button>
+                            <span>搜索只过滤明细和 CSV，地图与透视不变</span>
                           </div>
                           <table>
                             <thead>
@@ -1207,17 +1257,15 @@ function Workspace({
                               </tr>
                             </thead>
                             <tbody>
-                              {list
-                                .filter((u) => (u.name + u.county).includes(search))
-                                .map((u) => (
-                                  <tr key={u.code} onClick={() => onPick(u)}>
-                                    <td>{u.county}</td>
-                                    <td>{u.name}</td>
-                                    {metrics.map((m) => (
-                                      <td key={m}>{u[m]?.toFixed(3)}</td>
-                                    ))}
-                                  </tr>
-                                ))}
+                              {visibleRows.map((u) => (
+                                <tr key={u.code} onClick={() => onPick(u)}>
+                                  <td>{u.county}</td>
+                                  <td>{u.name}</td>
+                                  {metrics.map((m) => (
+                                    <td key={m}>{u[m]?.toFixed(3)}</td>
+                                  ))}
+                                </tr>
+                              ))}
                             </tbody>
                           </table>
                         </>
@@ -1268,11 +1316,22 @@ function Workspace({
         )}
         <Drawer
           title={drawer}
-          size={435}
+          size={['流程画布', '保存发现'].includes(drawer) ? 540 : 435}
           open={!!drawer && drawer !== '数据集库' && drawer !== '事件挂接'}
           onClose={() => open('')}
           rootClassName="rs-drawer"
         >
+          {['流程画布', '保存发现', '知识资料'].includes(drawer) && (
+            <ArchiveFlow
+              page={drawer}
+              plan={plan}
+              rows={rows}
+              focus={focus}
+              selection={selection.label}
+              open={open}
+              exportRows={exportRows}
+            />
+          )}
           {drawer === '导入数据' && (
             <>
               {flowId && <button onClick={() => open('事件挂接')}>当前研究 · 一对多事件 CSV 挂接</button>}
@@ -1299,6 +1358,7 @@ function Workspace({
               {!saved.length && <p>尚未保存发现。</p>}
               {saved.map((s, i) => (
                 <button
+                  className="study-finding"
                   key={i}
                   onClick={() => {
                     expand(false);
@@ -1307,6 +1367,11 @@ function Workspace({
                 >
                   {s.rows.find((u) => u.code === s.code)?.name} ·{' '}
                   {s.plan.rowBins || s.plan.colBins ? '自选分组' : s.plan.k + ' 分位'} · {s.date}
+                  {s.context && (
+                    <small>
+                      {s.context.samples} · {s.context.period.label}
+                    </small>
+                  )}
                 </button>
               ))}
               <button onClick={home}>返回最新分析</button>
@@ -1315,7 +1380,8 @@ function Workspace({
           {drawer === '形态测度' && (
             <>
               <h3>{title} · 城市形态分析模板</h3>
-              {binding
+              <p>{dates.label}</p>
+              {binding && !binding.archivedFrom
                 ? binding.refs?.map((a) => (
                     <div key={a.id} className="rs-asset">
                       {a.name}{' '}
@@ -1350,24 +1416,17 @@ function Workspace({
                   <p>
                     {binding?.mode === 'join'
                       ? '挂接字段 · ' + binding.mapping[m]
-                      : methods[m]
-                          .replace('2018', String(years[0]))
-                          .replace('2023', String(years[2]))
-                          .replace(
-                            'OSM 记录截至 2025 年。',
-                            binding?.roads && binding.roads !== 'osm'
-                              ? '使用用户导入道路。'
-                              : 'OSM 记录截至 2025 年。',
-                          )}
+                      : methods[m].replace('2018', String(years[0])).replace('2023', String(years[2]))}
                   </p>
                 </div>
               ))}
             </>
           )}
-          {['口径与血缘', '知识资料'].includes(drawer) && (
+          {drawer === '口径与血缘' && (
             <>
               <h3>研究依据 · {title}</h3>
-              {binding ? (
+              <p>{dates.label}</p>
+              {binding && !binding.archivedFrom ? (
                 <>
                   <p>
                     {region
@@ -1399,10 +1458,7 @@ function Workspace({
                     土地覆被采用 Impact Observatory / Microsoft / Esri 年度 10 m
                     产品的三期共同有效像元，剔除类别 0 与 10，类别 7 为建成。覆盖不足 95% 记缺测。
                   </p>
-                  <p>
-                    OSM 2025 年路网晚于两期变化窗口，关联用于描述空间对应。参考面由 2026.06
-                    整理版村居边界汇总，仅用于研究定位。
-                  </p>
+                  <p>参考面由 2026.06 整理版村居边界汇总，仅用于研究定位。</p>
                 </>
               )}
               <h4>
@@ -1430,6 +1486,7 @@ function Workspace({
               <button onClick={() => open('形态测度')}>查看六项指标与输入数据</button>
               <button
                 onClick={() => {
+                  if (flowId) return launchTemplates();
                   setTab(2);
                   openB(true);
                   open('');

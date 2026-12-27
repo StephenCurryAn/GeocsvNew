@@ -47,6 +47,11 @@ export async function packFor(run: Run): Promise<Pack> {
   if (!geometryKey) {
     const seed = await getJson<Pack>('/research/units.json');
     const metrics = new Map(rows.map((r) => [r.code, r]));
+    if (
+      b?.archivedFrom &&
+      (metrics.size !== seed.rows.length || seed.rows.some((row) => !metrics.has(row.code)))
+    )
+      throw Error('归档的街镇编码与当前底图不一致，请从数据集库重新绑定。');
     return { ...seed, rows: seed.rows.map((u) => ({ ...u, ...metrics.get(u.code), anchor: u.anchor })) };
   }
   const { features, bounds } = await geometry(geometryKey);

@@ -1,3 +1,4 @@
+import { formInputs, roadVintage } from './shared/formArchive';
 import { schemaForColumns, fieldValue } from './fieldSchema';
 import { Router } from 'express';
 import type { Pool } from 'pg';
@@ -60,7 +61,7 @@ async function builtins() {
       { kind: 'boundary', fields: ['code', 'name', 'county'], count: 122, crs: 'EPSG:4326' },
       ['seed/regions.json.gz'],
     ],
-    ...[2018, 2020, 2023].map((y): (typeof items)[number] => [
+    ...formInputs.years.map((y): (typeof items)[number] => [
       'lc' + y,
       '土地覆被 · ' + y,
       { kind: 'raster', fields: [], resolution: 10, crs: 'EPSG:32650' },
@@ -72,7 +73,7 @@ async function builtins() {
       '潍坊市 · OSM 车行路网',
       { kind: 'roads', fields: [], crs: 'EPSG:4326' },
       ['.raster/pivot/roads.gz', '.raster/pivot/nodes.json.gz'],
-      2025,
+      roadVintage,
     ],
   ];
   const list = await Promise.all(
@@ -369,13 +370,13 @@ export function joinIndicators(
 
 async function resolver(pool: Pool, owner: string, digests?: Record<string, string>) {
   const assets = await catalog(pool, owner);
-  const refs: Pick<Asset, 'name' | 'id' | 'digest' | 'version'>[] = [];
+  const refs: Pick<Asset, 'name' | 'id' | 'digest' | 'version' | 'year'>[] = [];
   const resolve = async (id: string, kind: Kind) => {
     const a = assets.find((x) => x.id === id && x.kind === kind);
     if (!a) throw Error('角色缺失或数据类型不匹配 · ' + kind);
     if (refs.some((x) => x.id === a.id)) throw Error('不允许重复使用同一份输入');
     if (digests && digests[id] !== a.digest) throw Error('数据版本已变更，请刷新后重新确认');
-    refs.push({ id: a.id, name: a.name, digest: a.digest, version: a.version });
+    refs.push({ id: a.id, name: a.name, digest: a.digest, version: a.version, year: a.year });
     if (a.builtin) return { a, file: '' };
     const row = await pool.query('SELECT filename FROM geocsv_workspace_assets WHERE id=$1', [a.id]);
     const file = path.join(directory, row.rows[0].filename);
@@ -511,7 +512,15 @@ export async function bind(pool: Pool, b: any, owner: string) {
   const files: Awaited<ReturnType<typeof resolve>>[] = [];
   for (const id of b.rasters) {
     const r = await resolve(id, 'raster');
-    if (r.a.year && r.a.year !== b.years[files.length]) throw Error('内置覆被年份与所选时期不一致');
+    if (r.a.year && r.a.year !== b.years[files.length])
+      throw Error(
+        ['基期', '中期', '末期'][files.length] +
+          '填写了 ' +
+          b.years[files.length] +
+          '，所选覆被数据年份为 ' +
+          r.a.year +
+          '，请更换数据或修正年份',
+      );
     files.push(r);
   }
   if (files.some(({ a }) => a.crs !== files[0].a.crs || a.resolution !== files[0].a.resolution))

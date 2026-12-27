@@ -291,7 +291,14 @@ function Editor({ current, close }: { current: Story | null; close: () => void }
                 <div>
                   {f.title}
                   <small>
-                    {f.unit} · n={f.n.toLocaleString()} · {new Date(f.date).toLocaleString()}
+                    {f.unit} · {f.context?.samples || 'n=' + f.n.toLocaleString()} ·{' '}
+                    {new Date(f.date).toLocaleString()}
+                    {f.context?.period?.label && (
+                      <>
+                        <br />
+                        {f.context.period.label}
+                      </>
+                    )}
                   </small>
                 </div>
               </label>

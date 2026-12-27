@@ -1,3 +1,5 @@
+import { studyPeriod } from '../studyScope';
+import { categoryComparison } from './categoryCompare';
 import { Measure } from '../regions/Measure';
 import { Project } from '../Project';
 import { layout } from './model';
@@ -186,7 +188,7 @@ export default function Workflow({
     [ready, setReady] = useState(false);
   const focusCode = code,
     [action, confirm] = useState<{ text: string; yes: () => void }>();
-  function go(next: typeof tab) {
+  const go = useCallback((next: typeof tab) => {
     setTab(next);
     const url = new URL(location.href);
     if (next === 'flow') url.searchParams.set('flow', '');
@@ -195,7 +197,7 @@ export default function Workflow({
     if (next === 'compare') url.searchParams.set('compare', '');
     else url.searchParams.delete('compare');
     history.replaceState(history.state, '', url);
-  }
+  }, []);
   const upload = useRef<HTMLInputElement>(null);
   const focus = pack.rows.find((r) => r.code === focusCode) ?? pack.rows[0];
   const n = g.nodes.find((s) => s.id === selected) ?? g.nodes[0],
@@ -594,6 +596,7 @@ export default function Workflow({
   const rows = subset ? pack.rows.filter((u) => subset.has(u.code)) : filtered ? [] : pack.rows;
   const group = new Set(getCell(result, focus.code)?.codes);
   const [brushed, brush] = useState<string[]>(review?.brush ?? []);
+  const period = studyPeriod(binding);
   function capture() {
     if (!active || !result) return;
     const m = [...maps][0];
@@ -629,17 +632,27 @@ export default function Workflow({
         b = side(shown[1]);
       if (!a || !b) return fail('请先运行两个比较分支');
       const keep = new Set(a.codes);
+      const pair = [a, b].map((side) => choices.find((branch) => branch.id === side.branch)!);
+      const aligned =
+        category && categoryComparison([pair[0], pair[1]], schema, out, pack.rows)?.select(category);
+      const samples = pair
+        .map((p, i) => {
+          const cell = aligned ? aligned.cells[i] : getCell(out[p.id], focus.code);
+          return (i ? '右' : '左') + '样本 ' + out[p.id].count + ' · 组内 ' + (cell?.codes.length ?? 0);
+        })
+        .join(' / ');
       return onSave(
         a.plan,
         pack.rows.filter((u) => keep.has(u.code)),
         a.code,
         a.branch,
         a.artifact,
-        { ...a, peer: b },
+        { ...a, peer: b, context: { samples, period } },
       );
     }
     onSave(active.params, rows, focus.code, active.id, result.id, {
       brush: brushed,
+      context: { samples, period },
       topicKey,
       view: topic?.field ? { ...view, color: topic.field as View['color'] } : view,
     });
@@ -664,8 +677,8 @@ export default function Workflow({
       );
   };
   useEffect(() => {
-    if (templatesKey) show(true);
-  }, [templatesKey]);
+    if (templatesKey) go('flow');
+  }, [templatesKey, go]);
   function pick(key: string) {
     brush([]);
     track(key);
@@ -736,6 +749,10 @@ export default function Workflow({
     }
   }
   if (suspended) return null;
+  const samples =
+    '样本 ' +
+    rows.length +
+    (brushed.length ? ' · 框选 ' + brushed.length : !topic && result ? ' · 定位同组 ' + group.size : '');
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
       {panel === 'moran' && (
@@ -855,6 +872,20 @@ export default function Workflow({
             </button>
           )}
         </div>
+        {(tab === 'compare' || tab === 'map' || period.window) && (
+          <div className="study-scope">
+            <b>
+              {tab === 'compare'
+                ? '两侧分别计数'
+                : tab === 'map'
+                  ? samples
+                  : tab === 'history' && past
+                    ? '节点样本 ' + past.output.count
+                    : '输入 ' + pack.rows.length}
+            </b>
+            <span>{period.label}</span>
+          </div>
+        )}
         <div className="wf-content">
           {tab === 'flow' && (
             <Canvas
@@ -889,6 +920,8 @@ export default function Workflow({
           )}
           {ready && tab === 'compare' && (
             <BranchCompare
+              period={period}
+              runId={runId}
               sharedMaps={maps}
               onPairChange={showPair}
               initialCategory={review?.category}
@@ -1150,7 +1183,7 @@ export default function Workflow({
                         恢复该步参数 <ArrowRight />
                       </button>
                     )}
-                    <button onClick={() => download('节点结果', past)}>
+                    <button onClick={() => download('节点结果', { ...past, period, runId })}>
                       <Download />
                       下载节点结果
                     </button>

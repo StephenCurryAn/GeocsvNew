@@ -1,7 +1,8 @@
+import { formExample } from './shared/formArchive';
 import type { Pool } from 'pg';
 // This edition is pinned to local Session 18 runs. Do not replace missing studies with synthetic data.
 const versions = {
-  form: '4370aa82-54de-463c-921b-d1b3bf1f88eb',
+  form: formExample,
   town: 'f05cdc0e-931c-4790-be02-57626346d525',
   matched: '6ca4ef25-755f-4db5-be15-bc328c553f64',
   village: 'ccc45881-2b4d-4e1c-8cd8-8456eb76abbd',

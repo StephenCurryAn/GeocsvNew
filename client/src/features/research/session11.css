@@ -552,8 +552,7 @@
 .lib-form select:invalid {
   color: var(--muted);
 }
-.lib-columns,
-.lib-year {
+.lib-columns {
   display: flex;
   gap: 12px;
   align-items: center;
@@ -567,17 +566,46 @@
 .lib-columns select {
   flex: auto;
 }
+.lib-year {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+}
 .lib-year label {
   margin: 3px 0;
 }
-.lib-year label:first-child {
-  flex: 0 0 147px;
+.lib-year label:first-child span {
+  min-width: 32px;
 }
-.lib-year label:last-child {
-  flex: 1;
+.lib-year input {
+  width: 78px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
 }
 .lib-year label:nth-child(2) span {
   display: none;
+}
+.lib-year small {
+  grid-column: 1/-1;
+  line-height: 1.6;
+  color: var(--secondary);
+}
+.lib-year small[role='alert'] {
+  color: var(--warn, #b45537);
+}
+.lib-year input[aria-invalid='true'] {
+  border-color: var(--warn, #b45537);
+}
+@media (max-width: 420px) {
+  .lib-year {
+    grid-template-columns: 1fr;
+    margin: 8px 0;
+  }
+  .lib-year label:first-child {
+    width: 116px;
+  }
 }
 .lib-match {
   width: 100%;

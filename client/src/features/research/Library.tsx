@@ -1,3 +1,5 @@
+import { formInputs } from '../../../../server/src/modules/research/shared/formArchive.ts';
+import { stages, yearIssues } from './studyScope';
 import type { Region } from './regions/data';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -34,6 +36,7 @@ type Asset = {
   sample?: Record<string, string>[];
 };
 export type Binding = {
+  archivedFrom?: string;
   audits?: Record<string, string>;
   scale?: 'town' | 'village' | 'matched';
   year?: number;
@@ -69,21 +72,11 @@ export type Binding = {
   mapping: Record<string, string>;
   generic?: boolean;
   fields?: DataField[];
-  refs?: Pick<Asset, 'name' | 'version' | 'digest' | 'id'>[];
+  refs?: Pick<Asset, 'name' | 'version' | 'digest' | 'id' | 'year'>[];
 };
 const defaults: Binding = {
   title: '潍坊市',
-  mode: 'compute',
-  boundary: 'town',
-  code: 'code',
-  name: 'name',
-  county: 'county',
-  roads: 'osm',
-  major: '',
-  rasters: ['lc2018', 'lc2020', 'lc2023'],
-  years: [2018, 2020, 2023],
-  built: 7,
-  excluded: [0, 10],
+  ...formInputs,
   table: '',
   mapping: {},
 };
@@ -274,6 +267,18 @@ export function Library({
     table = byId(data.table),
     join = data.mode === 'join';
   const bound = [data.boundary, ...(join ? [data.table] : [...data.rasters, data.roads])];
+  const rasterFiles = data.rasters.map(byId);
+  const issues = join && data.generic ? [] : yearIssues(data.years, join ? undefined : rasterFiles);
+  function selectRaster(i: number, id: string) {
+    const file = byId(id);
+    const hints = file?.name.match(/(?<!\d)(?:18|19|20|21)\d{2}(?!\d)/g);
+    const year = file?.year ?? (hints?.length === 1 ? Number(hints[0]) : 0);
+    patch({
+      mode: 'compute',
+      rasters: data.rasters.map((v, j) => (i === j ? id : v)),
+      years: data.years.map((v, j) => (i === j ? year : v)),
+    });
+  }
   const patch = (diff: Partial<Binding>) => {
     update((v) => ({ ...v, ...diff }));
     fail('');
@@ -347,6 +352,7 @@ export function Library({
     });
   }
   async function run() {
+    if (issues.some(Boolean)) return fail(issues.filter(Boolean).join(' '));
     wait('正在核对输入…');
     fail('');
     tell('');
@@ -401,7 +407,7 @@ export function Library({
       {history ? (
         <div className="lib-history rs-scroll">
           <h3>最近的分析</h3>
-          <a href={urlFor()}>
+          <a href="?studio&example">
             打开内置潍坊案例 <ArrowRight />
           </a>
           {!runs.length && <p>尚未从数据集库发起运行</p>}
@@ -528,15 +534,7 @@ export function Library({
                           {a.kind === 'raster' ? (
                             <div>
                               {['基期', '中期', '末期'].map((s, i) => (
-                                <button
-                                  key={i}
-                                  onClick={() =>
-                                    patch({
-                                      mode: 'compute',
-                                      rasters: data.rasters.map((v, j) => (i === j ? a.id : v)),
-                                    })
-                                  }
-                                >
+                                <button key={i} onClick={() => selectRaster(i, a.id)}>
                                   {s}
                                 </button>
                               ))}
@@ -570,7 +568,7 @@ export function Library({
               <div className="rs-row">
                 <h3>{join ? '属性挂接' : '城市形态分析'}</h3>
                 <small>
-                  {ready} / {bound.length} 份数据已选
+                  {issues.some(Boolean) ? '请核对时期与栅格' : ready + ' / ' + bound.length + ' 份数据已选'}
                 </small>
               </div>
               <div className="rs-seg">
@@ -625,13 +623,20 @@ export function Library({
                       <label>
                         <span>{['基期', '中期', '末期'][i]}</span>
                         <input
-                          type="number"
-                          min={1800}
-                          max={2200}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          aria-label={stages[i] + '年份'}
+                          aria-invalid={!!issues[i]}
+                          aria-describedby={'lib-year-note-' + i}
                           required
                           value={year || ''}
                           onChange={(e) =>
-                            patch({ years: data.years.map((v, j) => (i === j ? Number(e.target.value) : v)) })
+                            patch({
+                              years: data.years.map((v, j) =>
+                                i === j ? Number(e.target.value.replace(/\D/g, '')) : v,
+                              ),
+                            })
                           }
                         />
                       </label>
@@ -640,11 +645,15 @@ export function Library({
                           label={['基期栅格', '中期栅格', '末期栅格'][i]}
                           options={of('raster')}
                           value={data.rasters[i]}
-                          onChange={(v) =>
-                            patch({ rasters: data.rasters.map((id, j) => (i === j ? v : id)) })
-                          }
+                          onChange={(v) => selectRaster(i, v)}
                         />
                       )}
+                      <small id={'lib-year-note-' + i} role={issues[i] ? 'alert' : undefined}>
+                        {issues[i] ||
+                          (!join && rasterFiles[i] && !rasterFiles[i]?.year
+                            ? '无年份元数据，请对照原文件核实填写。'
+                            : '')}
+                      </small>
                     </div>
                   ))}
                 </>
@@ -766,7 +775,11 @@ export function Library({
               >
                 恢复内置
               </button>
-              <button className="rs-primary" type="submit" disabled={!!busy || ready !== bound.length}>
+              <button
+                className="rs-primary"
+                type="submit"
+                disabled={!!busy || ready !== bound.length || issues.some(Boolean)}
+              >
                 {busy && <LoaderCircle />}
                 {join ? '核对并挂接指标' : '确认并计算'}
               </button>

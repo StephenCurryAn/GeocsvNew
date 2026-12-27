@@ -178,7 +178,7 @@ export function Workflow({
                   running ? '正在计算' : archive ? '已归档 · 6 项' : '快照 · 6 项',
                   '局部重算',
                   '样本与阈值',
-                  '本地版本',
+                  archive ? '本地版本' : '副本保存或导出',
                 ][i]
               }
             </small>

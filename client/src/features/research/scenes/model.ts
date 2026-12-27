@@ -2,6 +2,7 @@ import type { Plan, View } from '../pivot';
 import type { Doc } from '../flow/Reader';
 import { getJson } from '../studyData';
 export type Shot = {
+  context?: { samples: string; period: ReturnType<typeof import('../studyScope').studyPeriod> };
   run: string;
   plan: Plan;
   code: string;
@@ -47,6 +48,7 @@ export type Entry = Omit<Story, 'chapters'> & {
   topic?: string;
 };
 export type Finding = {
+  context?: Shot['context'];
   id: string;
   run: string;
   date: string;

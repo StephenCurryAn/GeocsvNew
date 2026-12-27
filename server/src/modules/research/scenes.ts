@@ -54,7 +54,7 @@ export function sceneRouter(pool: Pool, init: () => Promise<unknown>) {
     }
     const { rows } = await pool.query(
       `select f.id, f.run_id as run,f.saved_at as date,coalesce(r.binding->>'title','潍坊市 · 建成空间形态') as title,
- f.snapshot->'plan' as plan,jsonb_array_length(f.snapshot->'codes') as n,u.metrics->>'name' as unit,
+ f.snapshot->'context' as context,f.snapshot->'plan' as plan,jsonb_array_length(f.snapshot->'codes') as n,u.metrics->>'name' as unit,
  (select coalesce(json_agg(json_build_object('id',id,'title',title,'count',jsonb_array_length(pages))),'[]') from research_documents d where d.run_id=f.run_id and original is not null) as docs
  from research_findings f join geocsv_research_runs r on r.id=f.run_id join geocsv_research_units u on u.run_id=f.run_id and u.unit_code=f.snapshot->>'code' where r.status='succeeded' and r.owner_id=$1 order by f.saved_at desc limit 200`,
       [res.locals.owner],

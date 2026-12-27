@@ -100,7 +100,8 @@ export function createResearchRouter(pool: Pool) {
       if (run.is_public && (!owner || run.owner_id !== owner) && !publicRuns.includes(run.id))
         Object.assign(result, publicStudy(run.binding, rows.rows));
       else result.rows = rows.rows.map((r) => r.metrics);
-      if (run.binding && excludeGeometry) result.geometryKey = run.binding.reference || run.id;
+      if (run.binding && !run.binding.archivedFrom && excludeGeometry)
+        result.geometryKey = run.binding.reference || run.id;
       if (run.binding && !excludeGeometry)
         result.features = rows.rows.map((r) => ({
           type: 'Feature',
