@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PracticeButton } from '../MeasurePractice';
 import { X, Upload as UploadIcon } from 'lucide-react';
 import { api, runUrl, parseFile, type RegionalConfig, type Tool, type Upload } from './data';
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -166,6 +167,12 @@ export function Setup({
         </div>
         {!form ? (
           <>
+            {!tool && (
+              <div className="mg-brief">
+                <p>看看共边、重复和区域外的点怎么算。</p>
+                <PracticeButton mode="points" />
+              </div>
+            )}
             <p>使用 WGS84 经纬度坐标，CSV 请用 UTF-8 编码。每份文件最多 40 MB。</p>
             {(Object.keys(roles) as Role[])
               .filter((k) => k !== 'population' || mode !== 'count')

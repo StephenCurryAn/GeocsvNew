@@ -1,3 +1,7 @@
+import { FormNotes } from './MeasureGuide';
+import { morphologyTerms } from './measureInputs';
+import { Practice } from './MeasurePractice';
+import { Measure } from './regions/Measure';
 import { MeasurementReceipt } from './MeasurementReceipt';
 import {
   formExample,
@@ -95,14 +99,6 @@ type Finding = {
   active: boolean;
   brush: string[];
   camera?: { center: [number, number]; zoom: number; pitch: number; bearing: number };
-};
-const methods: Record<keyof typeof fields, string> = {
-  base: '2018 年建成像元占三期共同有效像元的比例。',
-  edge: '2018 年建成与非建成像元的内部水平及垂直交界长度除以有效面积。',
-  road: '选定车行道路的面内长度除以参考面积。',
-  junction: '至少有 3 个不同邻点的内部道路共节点数除以面积。',
-  distance: '从质心或面内代表点到最近国省道的直线距离，保留县外候选道路。',
-  shareChange: '2023 年建成占比减去 2018 年占比，保留正负方向。',
 };
 const descriptions = [
   '街镇参考面 · 122 个单元',
@@ -849,7 +845,12 @@ function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run 
         </div>
         {!binding?.generic && (
           <div className="rs-run">
-            <button className="rs-primary" disabled={running} onClick={() => open('形态测度')}>
+            <button
+              className="rs-primary"
+              title="先查看三期六项指标和模拟示例，再决定是否配置重算"
+              disabled={running}
+              onClick={() => open('形态测度')}
+            >
               {running ? progress : '运行形态测度'}
             </button>
             {running && <progress max={100} value={run.progress} />}
@@ -1290,6 +1291,8 @@ function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run 
             </>
           )}
         </div>
+        {drawer === '模拟体验' && <Practice initial="morphology" close={() => open('形态测度')} />}
+        {drawer === '空间测度' && <Measure close={() => open('形态测度')} allowMorphology />}
         {drawer === '数据集库' && (
           <Library
             parent={flowId || (publicExample ? formExample : undefined)}
@@ -1303,7 +1306,7 @@ function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run 
         <Drawer
           title={drawer}
           size={['流程画布', '保存发现'].includes(drawer) ? 540 : 435}
-          open={!!drawer && drawer !== '数据集库' && drawer !== '事件挂接'}
+          open={!!drawer && !['数据集库', '事件挂接', '空间测度', '模拟体验'].includes(drawer)}
           onClose={() => open('')}
           rootClassName="rs-drawer"
         >
@@ -1365,7 +1368,19 @@ function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run 
           )}
           {drawer === '形态测度' && (
             <>
-              <h3>{title} · 城市形态分析模板</h3>
+              <div className="mg-drawer">
+                <h3>形态测度 · 固定六项</h3>
+                <p>
+                  想同时看建成区怎么变化、道路分布有多密？用边界、道路和三期土地覆被，比较各区的建成占比、边缘密度、占比变化、路网密度、路口密度和距国省道的距离。
+                </p>
+                <FormNotes />
+                <button className="mg-try" onClick={() => open('模拟体验')}>
+                  载入模拟数据
+                </button>
+                <p>只有一期或两期影像？只关心线长、密度或到某类设施的距离？从空间测度自选指标。</p>
+                <button onClick={() => open('空间测度')}>改用空间测度 →</button>
+              </div>
+              <h3>{title} · 当前数据</h3>
               <p>{dates.label}</p>
               {binding && !binding.archivedFrom
                 ? binding.refs?.map((a) => (
@@ -1398,13 +1413,14 @@ function Workspace({ seed, run, review }: { review?: Shot; seed: Pack; run: Run 
                 {runRef}。
               </p>
               {receiptUrl && <a href={receiptUrl}>查看本次运行状态与结果</a>}
+              <h3>六项指标怎么看</h3>
               {metrics.map((m) => (
                 <div key={m}>
                   <h4>{fields[m].join(' · ')}</h4>
                   <p>
                     {binding?.mode === 'join'
                       ? '挂接字段 · ' + binding.mapping[m]
-                      : methods[m].replace('2018', String(years[0])).replace('2023', String(years[2]))}
+                      : morphologyTerms(years)[m]}
                   </p>
                 </div>
               ))}

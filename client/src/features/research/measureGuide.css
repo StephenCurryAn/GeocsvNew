@@ -1,0 +1,428 @@
+.rg-modal[open]:has(.mg-form),
+.mp-window[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  overflow: hidden;
+  width: min(990px, 94vw);
+}
+.rg-modal main.mg-form,
+.mp-scroll {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.rg-modal .mg-brief,
+.mg-form .mg-switch,
+.mg-buttons,
+.mp-window header,
+.mp-window footer,
+.mp-window header > div,
+.mp-modes,
+.mp-window dl > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.mg-brief strong,
+.mg-form h3,
+.mp-window header strong,
+.mp-window h3,
+.mg-drawer h3 {
+  font: 650 17px/1.5 var(--font-atlas-serif);
+  color: var(--ink);
+  margin: 0;
+}
+.mg-brief p,
+.mg-form .mg-sample p {
+  margin: 3px 0;
+}
+.mg-form .mg-switch {
+  background: var(--inset);
+  padding: 5px 12px;
+  margin: 10px 0 18px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.research button.mp-entry,
+.research .mg-buttons button,
+.mp-window button,
+.research .mg-form .mg-switch button,
+.research .mg-sample button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--accent);
+  font: 550 13px/1.55 var(--font-ui-sans);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 7px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  margin: 0;
+  width: auto;
+}
+.research .mg-form .mg-switch button,
+.research .mg-sample button {
+  border: 0;
+  padding: 5px 0;
+}
+.research button.mp-entry,
+.research .mg-buttons button.mp-entry,
+.rs-drawer .ant-drawer-body .mg-try,
+.mp-window .mp-modes [aria-pressed='true'] {
+  background: var(--pale, #e1e9eb);
+  color: var(--accent, #234e70);
+  border-color: transparent;
+}
+.mg-columns,
+.mp-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.mg-columns > div + div {
+  border-left: 1px solid var(--border);
+  padding-left: 24px;
+}
+.mg-form h3,
+.mp-window h3 {
+  margin: 14px 0 6px;
+  font-size: 16px;
+}
+.mg-columns > div > h3:first-child,
+.mp-layout > div > h3:first-child,
+.mp-answer h3 {
+  margin-top: 0;
+}
+.mg-form h3 small,
+.mp-window small,
+.mg-file small,
+.measure-picker small {
+  font: 400 12px/1.65 var(--font-ui-sans);
+  color: var(--muted);
+}
+.mg-form h3 small,
+.measure-picker small {
+  float: right;
+  color: var(--accent);
+}
+.measure-picker label,
+.mp-dedup {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 10px 0;
+  cursor: pointer;
+  font: 400 13px/1.6 var(--font-ui-sans);
+  color: var(--secondary);
+}
+.measure-picker label + label {
+  border-top: 1px solid var(--border);
+}
+.measure-picker label > span {
+  flex: 1;
+}
+.measure-picker strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.measure-picker em {
+  font-size: 12px;
+  font-style: normal;
+  margin-left: 9px;
+  color: var(--accent);
+  display: inline-block;
+}
+.measure-picker label span > span {
+  display: block;
+  margin-top: 2px;
+}
+.measure-picker label[data-auto='true'] small,
+.mg-form .mg-auto,
+.mp-window p.mg-auto {
+  color: var(--rubric);
+}
+.research .measure-picker input[type='checkbox'],
+.mp-dedup input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  accent-color: var(--deep);
+  margin: 0;
+  align-self: flex-start;
+  position: relative;
+  top: 4px;
+}
+.mg-form .mg-sample {
+  margin: 6px 0 12px;
+}
+.mg-file {
+  margin: 12px 0;
+}
+.mg-file .ms-input {
+  gap: 8px;
+  margin: 0 0 4px;
+}
+.mg-file .ms-input b {
+  white-space: nowrap;
+  font-weight: 550;
+}
+.mg-file .ms-input span,
+.mp-window dd,
+.mg-form label {
+  overflow-wrap: anywhere;
+}
+.mg-notes {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.75;
+}
+.mg-notes summary {
+  color: var(--accent, #256087);
+  cursor: pointer;
+  font-weight: 550;
+}
+.mg-notes ol {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+.mg-notes li + li {
+  margin-top: 6px;
+}
+.rg-modal:has(.mg-form) footer span,
+.mp-window footer span {
+  flex: 1;
+  font-size: 13px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  max-height: 14vh;
+  overflow: auto;
+}
+.rg-modal:has(.mg-form) footer span[role='alert'],
+.mp-window [role='alert'] p,
+.mp-window [role='alert'] h3,
+.mg-library p.mg-warning {
+  color: var(--rubric);
+}
+.mg-library,
+.mg-drawer {
+  margin: 14px 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border, #889ab54a);
+}
+.mg-library .mg-buttons {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.mg-library p,
+.mp-window p,
+.mg-drawer p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--secondary);
+  margin: 8px 0;
+}
+.mg-library .mg-notes {
+  margin: 6px 0;
+}
+.mp-window[open] {
+  width: min(884px, 94vw);
+  margin: auto;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--ink);
+  box-shadow: 0 14px 80px #051c3444;
+  font: 400 14px/1.6 var(--font-ui-sans);
+  text-align: left;
+}
+.mp-window::backdrop {
+  background: #091c3260;
+  backdrop-filter: blur(4px);
+}
+.mp-window header,
+.mp-window footer {
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.mp-window header svg {
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+}
+.mp-window header button {
+  padding: 4px;
+  border: 0;
+}
+.mp-window footer {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.mp-scroll {
+  padding: 18px 24px;
+}
+.mp-modes {
+  justify-content: flex-start;
+  gap: 5px;
+}
+.mp-window .mp-modes button {
+  border-color: transparent;
+}
+.mp-layout {
+  margin-top: 20px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+.mp-window select {
+  max-width: 100%;
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  background: var(--inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.measure-picker.compact label {
+  padding: 5px 0;
+}
+.measure-picker.compact strong {
+  font-size: 13px;
+}
+.mp-window dl {
+  margin: 6px 0 14px;
+}
+.mp-window dl > div {
+  font-size: 13px;
+  padding: 3px 0;
+  align-items: baseline;
+}
+.mp-window dd {
+  font: 400 12px/1.6 var(--mono);
+  margin: 0;
+  color: var(--accent);
+}
+.mp-answer {
+  background: var(--surface);
+  padding: 18px;
+  align-self: start;
+  border-radius: 6px;
+  scroll-margin-block: 12px;
+}
+.mp-answer svg {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  font: 13px var(--font-ui-sans);
+  fill: var(--ink);
+}
+#root .research .mp-window button.mp-go {
+  color: #fff;
+  background: var(--deep);
+  border-color: transparent;
+}
+.mp-window button:hover:not(:disabled),
+.research button.mp-entry:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mp-window button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.mp-results table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0 16px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.mp-results :is(td, th) {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+}
+.mp-results th:first-child {
+  text-align: left;
+}
+.mp-results td {
+  font-family: var(--mono);
+  color: var(--accent);
+}
+@media (max-width: 760px) {
+  .mg-columns,
+  .mp-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .mg-columns > div + div {
+    border: none;
+    padding-left: 0;
+  }
+  .rg-modal .mg-brief,
+  .mg-form .mg-switch,
+  .rg-modal:has(.mg-form) footer,
+  .mp-window footer {
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-start;
+  }
+  .rg-modal:has(.mg-form) :is(header, main, footer),
+  .mp-window :is(header, footer),
+  .mp-scroll {
+    padding: 12px 15px;
+  }
+  .rg-modal:has(.mg-form) footer span,
+  .mp-window footer span {
+    flex-basis: 100%;
+  }
+  .mp-window button {
+    padding: 7px 8px;
+  }
+  .mp-answer {
+    padding: 12px;
+  }
+  .mp-window .mp-modes button {
+    flex: 1;
+    padding-inline: 1px;
+  }
+  .mp-results :is(td, th) {
+    font-size: 12px;
+  }
+}
+
+.lib .mg-incoming {
+  max-height: 24vh;
+  overflow: auto;
+  flex-shrink: 0;
+  padding: 12px;
+  margin: 10px 0;
+  background: var(--inset);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.lib .mg-incoming p {
+  margin: 6px 0;
+}
+.lib .mg-incoming button {
+  color: var(--accent);
+  margin-right: 10px;
+  font-weight: 600;
+}
+
+#root .research .mp-window p {
+  font: 400 13px/1.7 var(--font-ui-sans);
+  margin: 8px 0;
+}
+#root .research .mp-window .mp-results th {
+  font-weight: 500;
+}
+#root .research .mp-window .mp-results td {
+  font-weight: 400;
+}

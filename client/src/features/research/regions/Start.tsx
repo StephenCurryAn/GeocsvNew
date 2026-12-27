@@ -6,7 +6,7 @@ import { AccountButton } from '../Account';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
-import { Library, type Binding } from '../Library';
+import { Library } from '../Library';
 import { Measure } from './Measure';
 import { openPlanner } from '../guide/guideData';
 
@@ -29,7 +29,7 @@ const shortcuts = [
   ['区域统计', '点位落面 · 事件计数', '区域统计 点 设施 POI 分布 311 按区汇总 人口'],
   [
     '空间测度',
-    '线网密度 · 距离 · 覆被变化',
+    '自选指标 · 三期形态 · 模拟体验',
     '测度 路网 道路 河网 线网 密度 距离 土地 覆被 栅格 变化 形态 tif',
   ],
   ['关联与透视', '表格挂接 · 指标交叉', '属性 关联 表格 合并 挂接 CSV 透视 表'],
@@ -177,6 +177,15 @@ export function Start() {
     try {
       const all = Array.from(list),
         bound: Record<string, File> = {};
+      const grids = all.filter((f) => /\.tiff?$/i.test(f.name));
+      if (grids.length === 3) {
+        if (all.some((f) => !/\.(?:tiff?|geojson|json)$/i.test(f.name)))
+          throw Error('三期形态测度需要边界、道路和三张 GeoTIFF。请单独处理表格。');
+        setFiles(all);
+        open('compute');
+        return;
+      }
+      if (grids.length > 3) throw Error('空间测度最多使用两期，形态测度需要三期。请先挑选对应的影像。');
       for (const f of all.sort((a, b) => a.name.localeCompare(b.name))) {
         const tiff = /\.tiff?$/i.test(f.name);
         const head = tiff ? '' : await f.slice(0, 8000).text();
@@ -442,7 +451,7 @@ export function Start() {
       {library && (
         <Library
           initialFiles={files}
-          initial={{ mode: library, generic: library === 'join' } as Binding}
+          initial={{ mode: library, generic: library === 'join' }}
           close={() => {
             open(undefined);
             close();
@@ -455,14 +464,7 @@ export function Start() {
             initial={sources}
             tool={typeof setup === 'object' ? setup : undefined}
             close={close}
-            legacy={
-              typeof setup === 'object'
-                ? undefined
-                : () => {
-                    close();
-                    open('compute');
-                  }
-            }
+            allowMorphology={setup === 'measure'}
           />
         ) : (
           <Setup initialFiles={files} tool={typeof setup === 'object' ? setup : undefined} close={close} />

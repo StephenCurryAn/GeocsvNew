@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { installSpatialTools, subsetPlan } from './spatialTools';
-import { pointInAreaPredicate } from '../spatialPivot/plan';
+import { pointMatches } from './pointMatches';
+import { practice } from './practice';
 import { Router, type Request, type Response } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import multer from 'multer';
@@ -196,22 +197,12 @@ async function compute(db: PoolClient, id: string, source: Source, c: Config, ow
     switch (step.op) {
       case 'spatialJoin': {
         await db.query(
-          `WITH src AS (
- SELECT *, ST_SetSRID(ST_Point(x,y),4326) AS g FROM jsonb_to_recordset($1) AS p(seq int,pid text,x float8,y float8,category text,props jsonb)
- ), ranked AS (
- SELECT *,row_number() OVER(PARTITION BY pid ORDER BY seq) AS rn,
- (min(x) OVER w<>max(x) OVER w OR min(y) OVER w<>max(y) OVER w OR min(category) OVER w<>max(category) OVER w) AS conflict
- FROM src WINDOW w AS (PARTITION BY pid)
- ), located AS (
- SELECT r.*,hits.code,hits.n,hits.covered FROM ranked r CROSS JOIN LATERAL
- (SELECT min(code) FILTER (WHERE accepted) AS code,count(*) FILTER (WHERE accepted) AS n,count(*) AS covered FROM
-  (SELECT b.code,${pointInAreaPredicate(c.includeBoundary)}(b.geom,r.g) AS accepted FROM region_shapes b WHERE ST_Covers(b.geom,r.g)) candidates) hits
- )
- INSERT INTO geocsv_region_records
- SELECT $2,seq,pid,CASE WHEN n=1 THEN code END,category,x,y,
- CASE WHEN $3<>'' AND category<>$3 THEN 'filtered' WHEN conflict THEN 'conflict' WHEN rn>1 THEN 'duplicate'
- WHEN n=0 AND covered>0 THEN 'boundary' WHEN n=0 THEN 'outside' WHEN n>1 THEN 'ambiguous' ELSE 'matched' END,props FROM located`,
-          [JSON.stringify(input('events')), id, c.point.categoryFilter],
+          `WITH ` +
+            pointMatches(c.includeBoundary) +
+            `
+           INSERT INTO geocsv_region_records
+           SELECT $3,seq,pid,unit_code,category,x,y,status,props FROM matches`,
+          [JSON.stringify(input('events')), c.point.categoryFilter, id],
         );
         results.set(step.id, id);
         break;
@@ -361,6 +352,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
       next(e);
     }
   });
+  r.use(root + '/practice', practice(pool));
   r.use(root + '/projects', projects(pool));
   r.use(root + '/guide', createGuideRouter(pool));
   r.post(root + '/weifang', weifang(pool));

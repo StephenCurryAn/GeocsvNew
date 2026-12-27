@@ -1,3 +1,5 @@
+import { FormNotes, SixTerms } from './MeasureGuide';
+import { PracticeButton } from './MeasurePractice';
 import { ReviewMeasurement, type Preview, type Measurement } from './Measurement';
 import { useMember } from './identity';
 import { formInputs } from '../../../../server/src/modules/research/shared/formArchive.ts';
@@ -83,6 +85,17 @@ const defaults: Binding = {
   table: '',
   mapping: {},
 };
+const blankForm = (): Binding => ({
+  ...defaults,
+  title: '',
+  boundary: '',
+  roads: '',
+  rasters: ['', '', ''],
+  years: [0, 0, 0],
+  major: '',
+  built: NaN,
+  excluded: [],
+});
 const icons = { boundary: Layers, raster: Grid3x3, roads: Route, table: Table2 };
 const types = { boundary: '研究边界', raster: '土地覆被', roads: '道路线', table: '指标表' };
 const unitSize = (n: number) =>
@@ -248,7 +261,7 @@ export function Library({
 }: {
   parent?: string;
   initialFiles?: File[];
-  initial?: Binding;
+  initial?: Partial<Binding>;
   close: () => void;
   workflow?: boolean;
   template?: string;
@@ -263,12 +276,14 @@ export function Library({
     (template ? '&template=' + encodeURIComponent(template) : '');
   const ref = useRef<HTMLDialogElement>(null),
     input = useRef<HTMLInputElement>(null);
-  const [local, showLocal] = useState(!!initial?.refs?.some((x) => x.id.length === 36));
+  const incoming = initialFiles !== undefined && initial?.mode === 'compute';
+  const [local, showLocal] = useState(incoming || !!initial?.refs?.some((x) => x.id.length === 36));
   const [catalog, set] = useState<Catalog>({ assets: [], runs: [] }),
     [query, search] = useState(''),
     [history, view] = useState(false);
-  const [data, update] = useState(() => fill(initial)),
-    [exclude, setExclude] = useState(() => fill(initial).excluded.join(', '));
+  const [pendingImport, setPendingImport] = useState(incoming && initialFiles.length > 0);
+  const [data, update] = useState(() => (incoming ? blankForm() : fill(initial))),
+    [exclude, setExclude] = useState(() => (incoming ? '' : fill(initial).excluded.join(', ')));
   const [busy, wait] = useState('正在读取本机数据…'),
     [notice, tell] = useState(''),
     [error, fail] = useState(''),
@@ -283,7 +298,12 @@ export function Library({
     join = data.mode === 'join';
   const bound = [data.boundary, ...(join ? [data.table] : [...data.rasters, data.roads])];
   const rasterFiles = data.rasters.map(byId);
-  const issues = join && data.generic ? [] : yearIssues(data.years, join ? undefined : rasterFiles);
+  const issues =
+    join && data.generic
+      ? []
+      : yearIssues(data.years, join ? undefined : rasterFiles).map((issue, i) =>
+          !join && !data.rasters[i] && !data.years[i] ? '' : issue,
+        );
   function selectRaster(i: number, id: string) {
     const file = byId(id);
     const hints = file?.name.match(/(?<!\d)(?:18|19|20|21)\d{2}(?!\d)/g);
@@ -334,7 +354,7 @@ export function Library({
         const a = await api('assets', { method: 'POST', body });
         if (!a.duplicate) added++;
         last = a;
-        if (files === initialFiles) bindAsset(a);
+        if (files === initialFiles && a.kind !== 'raster') bindAsset(a);
         set((s) => ({ ...s, assets: [a, ...s.assets.filter((t) => t.id !== a.id)] }));
       } catch (e) {
         errors.push(file.name + ' · ' + String(e instanceof Error ? e.message : e));
@@ -344,7 +364,14 @@ export function Library({
       showLocal(true);
       select(last.id);
       tell(
-        '新增 ' + added + ' 份，复用 ' + (files.length - errors.length - added) + ' 份。选择数据绑定到右侧。',
+        '新增 ' +
+          added +
+          ' 份，复用 ' +
+          (files.length - errors.length - added) +
+          ' 份。' +
+          (files === initialFiles && initial?.mode === 'compute'
+            ? '请按实际年份选择三期栅格。'
+            : '选择数据绑定到右侧。'),
       );
     }
     fail(errors.join(' / '));
@@ -353,7 +380,7 @@ export function Library({
   }
   const imported = useRef(false);
   useEffect(() => {
-    if (!busy && initialFiles?.length && !imported.current) {
+    if (!busy && !incoming && initialFiles?.length && !imported.current) {
       imported.current = true;
       void upload(initialFiles);
     }
@@ -430,6 +457,7 @@ export function Library({
       [a.name, types[a.kind], ...a.fields].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   );
   const ready = bound.filter((id) => byId(id)).length;
+  const hasBuiltin = bound.some((id) => byId(id)?.builtin);
   return (
     <dialog
       ref={ref}
@@ -535,6 +563,26 @@ export function Library({
               </button>
               <small>GeoJSON · GeoTIFF · CSV</small>
             </div>
+            {pendingImport && (
+              <section className="mg-incoming">
+                <strong>上一步选了 {initialFiles?.length} 份文件</strong>
+                <p>{initialFiles?.map((f) => f.name).join('、')}</p>
+                <p>确认后保存到个人数据集库。道路要有国省道标识，三期影像请核对年份再绑定。</p>
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setPendingImport(false);
+                    void upload(initialFiles ?? null);
+                  }}
+                >
+                  确认导入这些文件
+                </button>
+                <button type="button" disabled={!!busy} onClick={() => setPendingImport(false)}>
+                  跳过
+                </button>
+              </section>
+            )}
             <div className="lib-search">
               <Search />
               <input
@@ -639,7 +687,7 @@ export function Library({
           >
             <div className="rs-scroll lib-scroll">
               <div className="rs-row">
-                <h3>{join ? '属性挂接' : '城市形态分析'}</h3>
+                <h3>{join ? '属性挂接' : '形态测度 · 固定六项'}</h3>
                 <small>
                   {issues.some(Boolean) ? '请核对时期与栅格' : ready + ' / ' + bound.length + ' 份数据已选'}
                 </small>
@@ -656,6 +704,41 @@ export function Library({
                   CSV 指标挂接
                 </button>
               </div>
+              {!join && (
+                <div className="mg-library">
+                  <div className="mg-buttons">
+                    <PracticeButton mode="morphology" />
+                    {hasBuiltin && (
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => {
+                          update(blankForm());
+                          showLocal(true);
+                          select('');
+                          search('');
+                          fail('');
+                          tell('已清空当前绑定。导入文件后，逐项选择对应数据。');
+                          setExclude('');
+                        }}
+                      >
+                        改用自己的数据
+                      </button>
+                    )}
+                  </div>
+                  <p>选好区域边界、三期土地覆被和道路，再预览重算范围。只需个别指标可用「空间测度」。</p>
+                  <FormNotes />
+                  <SixTerms />
+                  {hasBuiltin && (
+                    <p className="mg-warning">
+                      当前含潍坊内置数据。
+                      {bound.some((id) => byId(id) && !byId(id)?.builtin)
+                        ? '已混用个人文件，请核对范围。'
+                        : '如要练习，请载入模拟数据。'}
+                    </p>
+                  )}
+                </div>
+              )}
               <label>
                 <span>研究区名称</span>
                 <input
@@ -797,7 +880,8 @@ export function Library({
                       <input
                         type="number"
                         required
-                        value={data.built ?? ''}
+                        value={Number.isFinite(data.built) ? data.built : ''}
+                        placeholder="查图例填写"
                         onChange={(e) => patch({ built: e.target.valueAsNumber })}
                       />
                     </label>
@@ -837,6 +921,7 @@ export function Library({
                 type="button"
                 disabled={!!busy}
                 onClick={() => {
+                  setPendingImport(false);
                   update(defaults);
                   showLocal(false);
                   search('');

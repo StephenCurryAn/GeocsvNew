@@ -1,0 +1,89 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "p1",
+        "kind": "clinic"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0.5,
+          0.5
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "p2",
+        "kind": "clinic"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0.5,
+          0.6
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "p2",
+        "kind": "clinic"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0.5,
+          0.6
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "edge",
+        "kind": "clinic"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1,
+          0.5
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "outside",
+        "kind": "school"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          3,
+          0.5
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "p3",
+        "kind": "school"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1.5,
+          0.5
+        ]
+      }
+    }
+  ]
+}

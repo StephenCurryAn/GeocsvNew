@@ -257,9 +257,86 @@ test(
         }
       },
     );
+    await t.test(
+      'built-in practice uses the verified synthetic fixtures without creating versions or assets',
+      async () => {
+        const pathName = 'regions/practice';
+        const snapshot = async () =>
+          (
+            await db.query(`SELECT (SELECT count(*) FROM geocsv_research_runs) runs,
+        (SELECT count(*) FROM geocsv_research_units) units, (SELECT count(*) FROM geocsv_workspace_assets) assets`)
+          ).rows[0];
+        const before = await snapshot();
+        const manifest = await (await a(api + pathName)).json();
+        assert.equal(manifest.simulated, true);
+        const read = (folder, file) => fs.readFileSync(path.resolve('..', folder, file));
+        for (const { name, bytes } of Object.values(manifest.files)) {
+          const sample = read('python_engine/samples/measurement', name);
+          assert.equal(bytes, sample.length);
+          if (name === 'major.geojson') {
+            const roads = JSON.parse(read('python_engine/samples/measurement', 'roads.geojson'));
+            assert.deepEqual(
+              JSON.parse(sample).features,
+              roads.features.filter((f) => f.properties.major === 1),
+            );
+            continue;
+          }
+          const original = read('docs/sessions/21-research-planner/synthetic_test_only', name);
+          if (name.endsWith('.tif')) assert.deepEqual(sample, original);
+          else assert.deepEqual(JSON.parse(sample), JSON.parse(original));
+        }
+        await post(pathName, { mode: 'morphology', middle: '../2020.tif' }, 400);
+        await post(pathName, { mode: 'spatial', steps: ['density'], files: {} }, 400);
+        await post(pathName, { mode: 'spatial', steps: [] }, 400);
+        const spatial = await post(pathName, { mode: 'spatial', steps: ['density', 'nearest', 'change'] });
+        assert.equal(spatial.simulated, true);
+        assert.equal(spatial.epsg, 32650);
+        assert.deepEqual(
+          spatial.rows.map((r) =>
+            [r.clip, r.length, r.density, r.nearest, r.first, r.last, r.change].map((x) =>
+              Number(x.toFixed(4)),
+            ),
+          ),
+          [
+            [2, 0.26, 13, 0.04, 25, 55, 30],
+            [2, 0.26, 13, 0.04, 0, 22, 22],
+          ],
+        );
+        const one = await post(pathName, { mode: 'spatial', steps: ['last'] });
+        assert.equal(one.rows[0].first, undefined);
+        assert.equal(one.rows[0].last, 55);
+        for (const deduplicate of [true, false]) {
+          const p = await post(pathName, { mode: 'points', deduplicate });
+          assert.deepEqual(
+            p.rows.map((r) => r.count),
+            [deduplicate ? 2 : 3, 1],
+          );
+          assert.deepEqual(
+            p.audit.map((r) => r.status),
+            ['matched', 'matched', deduplicate ? 'duplicate' : 'matched', 'ambiguous', 'outside', 'matched'],
+          );
+        }
+        const form = (middle, http = 200) => post(pathName, { mode: 'morphology', middle }, http);
+        const full = await form('middleGrid');
+        assert.deepEqual(
+          full.rows.map((r) => [r.base, r.edge, r.road, r.junction, r.distance, r.shareChange]),
+          [
+            [25, 50, 13, 50, 0.04, 30],
+            [0, 0, 13, 50, 0.04, 22],
+          ],
+        );
+        assert.ok(Math.abs((await form('threshold')).rows[0].base - 21.05263) < 0.001);
+        assert.match((await form('gap', 400)).error, /90.00%/);
+        assert.match((await form('shift', 400)).error, /原点|网格|对齐/);
+        assert.match((await form('degrees', 400)).error, /投影|米制|坐标系/);
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual((await status(id)).rows, firstRun.rows);
+      },
+    );
     if (process.env.MEASURE_BROWSER === '1')
-      await t.test('Chrome synthetic source upload, preview, receipt, history and recovery', () =>
-        browser(root, dir, db, ns),
+      await t.test(
+        'Chrome practice, spatial selection, three-date import, preview, receipt and recovery',
+        () => browser(root, dir, db, ns),
       );
   },
 );
@@ -311,6 +388,102 @@ async function browser(root, dir, db, ns) {
       SELECT $1,m->>'code',m,st_multi(st_makeenvelope(0,0,1,1,4326)) FROM jsonb_array_elements($2::jsonb) m`,
       [formExample, JSON.stringify(display.rows)],
     );
+    const practice = p.locator('.mp-window[open]');
+    const calculate = async () => {
+      await practice.getByRole('button', { name: '开始模拟计算' }).click();
+      await practice.locator('.mp-results').waitFor();
+    };
+    await p.goto(root + '/?studio');
+    await p
+      .getByRole('button', { name: /^空间测度/ })
+      .first()
+      .click();
+    assert.ok(await button('计算并查看地图').isDisabled());
+    assert.ok(await p.getByLabel('计算线长', { exact: true }).isDisabled());
+    assert.ok(await p.getByLabel('按区裁剪线网', { exact: true }).isChecked());
+    await p.getByLabel('最近要素距离', { exact: true }).check();
+    await p.getByLabel('目标要素', { exact: true }).waitFor({ state: 'attached' });
+    await p.getByLabel('最近要素距离', { exact: true }).uncheck();
+    await p.getByLabel('研究名称', { exact: true }).fill('synthetic_test_only · 空间测度');
+    await p.getByLabel('区域边界', { exact: true }).setInputFiles(path.join(dir, 'boundary.geojson'));
+    await p.locator('.mg-form select').first().waitFor();
+    await p.getByLabel('线网', { exact: true }).setInputFiles(path.join(dir, 'roads.geojson'));
+    await p.locator('.rg-action:enabled').waitFor();
+    await shot('spatial');
+    await click('改用形态测度 →');
+    await p.locator('.lib-drop button:enabled').waitFor();
+    assert.equal(await p.getByLabel('研究区名称', { exact: true }).inputValue(), '');
+    assert.match(await p.locator('.mg-incoming').innerText(), /2 份文件/);
+    await p.getByTitle('关闭数据集库').click();
+    assert.ok(await button('计算并查看地图').isEnabled());
+    await click('载入模拟数据');
+    await practice.getByRole('button', { name: '开始模拟计算' }).waitFor();
+    await calculate();
+    assert.match(await practice.innerText(), /0\.04/);
+    await shot('practice-spatial');
+    await click('点位归属');
+    await calculate();
+    assert.match(await practice.locator('.mp-results').innerText(), /重复编号/);
+    await practice.getByLabel('按点位编号去重').uncheck();
+    await calculate();
+    assert.doesNotMatch(await practice.locator('.mp-results').innerText(), /重复编号/);
+    await click('返回原配置');
+    assert.equal(
+      await p.getByLabel('研究名称', { exact: true }).inputValue(),
+      'synthetic_test_only · 空间测度',
+    );
+    assert.ok(await button('计算并查看地图').isEnabled());
+    const spatialResponse = p.waitForResponse((r) => r.url().endsWith('/regions/measure'));
+    await click('计算并查看地图');
+    assert.equal((await spatialResponse).status(), 201);
+    await p.waitForURL(/run=/);
+    await p.locator('.rs-state').waitFor();
+    const spatialId = new URL(p.url()).searchParams.get('run');
+    const saved = await db.query(
+      "select metrics->(binding->'fields'->0->>'key') density from geocsv_research_units u join geocsv_research_runs r on u.run_id=r.id where r.id=$1",
+      [spatialId],
+    );
+    assert.deepEqual(
+      saved.rows.map((row) => Math.round(row.density)),
+      [13, 13],
+    );
+    await p.goto(root + '/?studio');
+    const assets = async () => (await db.query('select count(*) n from geocsv_workspace_assets')).rows[0].n;
+    const baseline = await assets();
+    await p
+      .locator('form input[type=file]')
+      .first()
+      .setInputFiles(
+        ['boundary.geojson', 'roads.geojson', '2018.tif', '2020.tif', '2023.tif'].map((x) =>
+          path.join(dir, x),
+        ),
+      );
+    await p.locator('.lib-drop button:enabled').waitFor();
+    assert.equal(await assets(), baseline);
+    await click('确认导入这些文件');
+    await p.locator('.lib-form footer [role]').filter({ hasText: /新增/ }).waitFor({ timeout: 45000 });
+    await choose('基期栅格', '2018.tif');
+    await choose('中期栅格', /^2020\.tif/);
+    await choose('末期栅格', '2023.tif');
+    await p.getByLabel('建成类别', { exact: true }).fill('7');
+    await review();
+    assert.equal(starts, 0);
+    await p.goto(root + '/?studio&example');
+    await click('运行形态测度');
+    await click('载入模拟数据');
+    await calculate();
+    assert.equal(await practice.locator('.mp-results tbody tr').count(), 6);
+    await shot('practice-form');
+    await practice.getByLabel('模拟中期影像').selectOption('gap');
+    await click('开始模拟计算');
+    await practice.getByRole('alert').waitFor();
+    assert.match(await practice.innerText(), /90.00%/);
+    await click('返回原配置');
+    await click('改用空间测度 →');
+    await p.locator('.mg-form').waitFor();
+    await click('取消');
+    await button('配置数据与重算范围').waitFor();
+    assert.equal(starts, 0);
     await p.goto(root + '/?studio&example');
     await click('分析流程');
     await p.getByRole('button', { name: /^打开流程画布/ }).click();
