@@ -130,24 +130,13 @@ export function openPlanner(question = '', runId?: string) {
 }
 export type Turn = { question: string; plan: Plan };
 export type Chat = { id: string; turns: Turn[] };
-export const stepHelp: Record<Step, string> = {
-  count: '将点位落入边界，统计单元内的点数与密度。边界线上和未归属的点不计入。',
-  rate: '按区域编码匹配人口表，按每万人标准化。检查人口为零或缺失的单元。',
-  eventMatch: '用区域编码连接台账和边界，同时保留去重批次数与命中行数。',
-  audit: '核查空键、未命中和部分命中，检查漏配是否集中在特定区域。',
-  rollup: '按上级编码分别计算全量和子级命中样本，同一事件在同一上级只计一次。',
-  density: '裁剪到各单元，在当地 UTM 投影下求线长并除以面积。',
-  first: '按单元统计目标类别像元比例。排除无效值与指定类别，单期不能判断扩张。',
-  change: '分别计算两期有效像元中的目标类别占比，末期减基期，保留正负变化。',
-  join: '核对边界与单元编码，在同一统计单元上配对各来源指标。',
-  correlation: '只用 X 和 Y 都有效的单元，分别检验线性与单调关系。报告有效样本数、r 与 ρ。',
-  scaleCompare: '对照子级、上级全量和上级同源样本中的相关系数。',
-  lisa: '对首个指标做 Queen 邻接检验，9,999 次置换，BH 校正，显著性水平 0.05。',
-};
-
 export function requirements(id: Role, d?: Design): string {
   const i = d?.intent;
   const sources: Record<Role, string> = {
+    observations:
+      'CSV · 每行代表一次观测，例如一天或一个地区。用日期或编号区分行，' +
+      (d?.metrics.map((m) => m.name).join('、') || '各指标') +
+      '分别放在不同数值列。每列统一单位，缺失值留空。请提前筛选时间范围。',
     areas: '面 GeoJSON · 唯一区域编码、名称、WGS84 边界。建议向当地自然资源或民政部门核实区划版本。',
     parentAreas: '面 GeoJSON · 上级编码、名称和对照指标。与子级使用同版区划。',
     eventTable:
@@ -185,6 +174,7 @@ export type Asset = {
 };
 export function candidates(assets: Asset[], id: Role, region = '') {
   const kind: Partial<Record<Role, string>> = {
+    observations: 'table',
     areas: 'boundary',
     parentAreas: 'boundary',
     lines: 'roads',

@@ -1,4 +1,5 @@
 export const roles = {
+  observations: '指标数据表',
   areas: '统计单元边界',
   points: '事件或设施点位',
   lines: '线网',
@@ -55,6 +56,7 @@ export type Design = {
 };
 
 export type Plan = {
+  table?: TableStudy;
   design?: Design;
   agent?: { provider?: string; model?: string; fallback?: string; context?: number; edited?: boolean };
   title: string;
@@ -99,6 +101,7 @@ export function readIntent(raw?: Partial<Intent>): Intent {
 }
 
 export function describe(plan: Plan, i: Intent, answer = ''): Design {
+  if (plan.table) return describeTable(plan.table, i, answer);
   const has = (id: Step) => plan.steps.some((s) => s.enabled && s.id === id);
   const grid = has('first') || has('change'),
     change = has('change');
@@ -256,8 +259,7 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
           .join('、') + '如何确定？',
       );
     if (i.limitation) blockers.push(i.limitation);
-    if (!metrics.length)
-      blockers.push('请补充要测量的对象和数据类型，例如设施点、征地台账、道路或土地覆被。');
+    if (!metrics.length) blockers.push('请告诉我具体想比较哪些指标，以及你手头的数据是一张表还是地图。');
     else if (pair && metrics.length < 2)
       blockers.push('相关分析缺少第二个可计算变量，请补充另一项指标或取消相关分析。');
     if (pair && metrics.length > 2) cautions.push('本次只检验 X 与 Y，其余指标可在工作台另选配对。');
@@ -288,4 +290,123 @@ export function describe(plan: Plan, i: Intent, answer = ''): Design {
       answer = '先按编码把台账匹配到统计单元，检查漏配，再决定能否比较不同地区的事件强度。';
   }
   return { intent: i, goal, answer: short(answer, 300), metrics, paths, questions, cautions, blockers };
+}
+
+// The variable names come from this question. Only validated calculations are selectable.
+export type TableStudy = {
+  variables: string[];
+  pairs: string[];
+  methods: ('pearson' | 'spearman')[];
+};
+
+export function pairOptions(names: string[]) {
+  return names.flatMap((left, i) =>
+    names.slice(i + 1).map((right, j) => ({ id: i + '-' + (i + j + 1), left, right })),
+  );
+}
+export function hasObservationTable(question: string) {
+  return /(?:已有|已准备好|有一张|有一份).{0,10}(?:数据表|指标表|表格|CSV)|(?:CSV|表格|数据表|指标表)\s*(?:中|里)|两列|数值列/i.test(
+    question,
+  );
+}
+
+export function tableFromQuestion(
+  question: string,
+  region: string,
+  proposed?: string[],
+): TableStudy | undefined {
+  const q = question.trim().replace(/[？?。！!]+$/, '');
+  if (
+    !/关系|相关|关联|有无联系|有关|影响|联系|一起变化|随.*变化/.test(q) ||
+    /自相关|因果|回归|预测|空间集聚|缓冲区|可达性/.test(q)
+  )
+    return;
+  // Local fallback parses a coordinated list, without a city or subject vocabulary.
+  const subject = q
+    .replace(/^.*(?:知道|研究|分析|比较|探讨|了解|请问|看看|看一下|看下|帮我看|请帮我|能否分析)/, '')
+    .replace(
+      /^(?:(?:我)?(?:已有|已准备好|有一张|有一份))?(?:CSV|表格|数据表|指标表)\s*(?:中|里)?的?[，,：:\s]*/i,
+      '',
+    )
+    .replace(/^(?:在|关于|对)?/, '')
+    .replace(/^(?:[\u4e00-\u9fa5]{2,8}?(?:市|省|自治区|城市群))的?/, '')
+    .replace(
+      /^(?:(?:19|20)\d\d年|近[一二三四五六七八九十\d]+年|按[日月年天]|每天|每日|逐日|每月|逐月|按天统计|的|，|\s)+/,
+      '',
+    )
+    .split(
+      /之间|有没|有无|是否|有没有|有什|什么关系|的关系|的相关|的关联|相关性|有关|关联性|存在|关系如何|相关吗|有联系/,
+    )[0]
+    .replace(/(?:两者|三者|的)$/, '');
+  const split = subject
+    .split(/以及|、|和|与|及|跟|(?<!相)对|，|,/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const extracted = proposed?.map((x) => short(x)).filter((x) => x && q.includes(x));
+  const values = extracted && extracted.length >= 2 && extracted.length >= split.length ? extracted : split;
+  const variables = [...new Set(values)];
+  if (
+    variables.length < 2 ||
+    variables.length > 6 ||
+    variables.some(
+      (v) =>
+        !v ||
+        v.length > 24 ||
+        v === region ||
+        /你好|您好|如何|哪些|怎么|关系|相关|^[的与和]|[？?！!]/.test(v),
+    )
+  )
+    return;
+  return { variables, pairs: pairOptions(variables).map((p) => p.id), methods: ['pearson', 'spearman'] };
+}
+export function tablePlan(table: TableStudy, scope: Intent, source: Plan['source'], answer = ''): Plan {
+  const { region, period, scale } = scope;
+  const intent = readIntent({ region, period, scale });
+  const p: Plan = {
+    domain: 'custom',
+    source,
+    table,
+    title: [region, table.variables.join('、') + '的关系'].filter(Boolean).join(' · ').slice(0, 80),
+    roles: [{ id: 'observations', label: roles.observations, builtin: false }],
+    selection: [],
+    alternatives: [],
+    steps: [{ id: 'correlation', enabled: true, label: steps.correlation }],
+    note: '按所选列在浏览器内计算。请先按研究范围筛选表格，每行的指标需对应同一地点和同一时段。',
+  };
+  p.design = describe(p, intent, answer);
+  return p;
+}
+function describeTable(t: TableStudy, intent: Intent, answer: string): Design {
+  const { variables, pairs, methods } = t;
+  const chosen = pairOptions(variables).filter((p) => pairs.includes(p.id));
+  const names = variables.join('、');
+  const questions: string[] = [];
+  if (!intent.scale) questions.push('你希望按天、按月，还是按地区比较？');
+  if (!intent.period) questions.push('准备分析哪个时间段？');
+  const blockers: string[] = [];
+  if (!chosen.length) blockers.push('请至少勾选一组要比较的指标。');
+  if (!methods.length) blockers.push('请至少勾选一种比较方法。');
+  const example = chosen[0];
+  const used = new Set(chosen.flatMap((p) => [p.left, p.right]));
+  return {
+    intent,
+    goal:
+      chosen.length > 1
+        ? '分成 ' + chosen.length + ' 组，分别看两个指标是一起升降、反向变化，还是没有明显规律。'
+        : example
+          ? '先看' + example.left + '较高时，' + example.right + '通常也更高、反而更低，还是没有明显规律。'
+          : '从下方选择你关心的两项指标。',
+    answer:
+      short(answer, 300) ||
+      '可以把' +
+        names +
+        '放在同一张表里，两两比较。选择每列代表的具体数值和单位后再计算，单凭问题还不能判断它们的关系。',
+    paths: [],
+    metrics: variables
+      .filter((v) => used.has(v))
+      .map((name) => ({ name, formula: '表中对应的数值列', field: name, unit: '按原表' })),
+    questions,
+    cautions: ['每组只比较两项都有有效数值的行。一起变化不代表因果，季节或长期趋势也可能影响结果。'],
+    blockers,
+  };
 }

@@ -5,6 +5,10 @@ import {
   roles as roleNames,
   steps as stepNames,
   requiredRoles,
+  hasObservationTable,
+  tableFromQuestion,
+  tablePlan,
+  pairOptions,
   type Role,
   type Step,
   type Intent,
@@ -247,22 +251,94 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
     !/改为|换成|增加|去掉|改成/.test(question)
   ) {
     const d = previous.design;
-    const local = /来源|数据|下载/.test(question)
-      ? '可以按下方数据清单准备文件。先确定边界与研究年份，再核对每项数据的字段、覆盖范围和来源。'
-      : /去重|记录|批次/.test(question)
-        ? '同一批次可能有多条明细。按批次在单元内只计一次，按记录则保留所有命中行。跨单元的同一批次仍会分别关联。'
-        : /单期|两期|扩张/.test(question)
-          ? '单期回答哪里占比高，两期才能回答哪里增长快。两期占比之差以百分点表示。'
-          : /相关|因果/.test(question)
-            ? 'Pearson 描述线性关系，Spearman 比较排序的一致性。两者都只使用两个变量都有值的单元，不能据此推断因果。'
-            : d.metrics.map((m) => m.name + '按“' + m.formula + '”计算。').join('') || d.goal;
+    const local =
+      previous.table && /来源|数据|下载/.test(question)
+        ? '请把' +
+          previous.table.variables.join('、') +
+          '按同一天或同一地点放在一行，另用一列标明日期或地点。每个指标用同一种单位，缺失值保留空白。'
+        : /来源|数据|下载/.test(question)
+          ? '可以按下方数据清单准备文件。先确定边界与研究年份，再核对每项数据的字段、覆盖范围和来源。'
+          : /去重|记录|批次/.test(question)
+            ? '同一批次可能有多条明细。按批次在单元内只计一次，按记录则保留所有命中行。跨单元的同一批次仍会分别关联。'
+            : /单期|两期|扩张/.test(question)
+              ? '单期回答哪里占比高，两期才能回答哪里增长快。两期占比之差以百分点表示。'
+              : /相关|因果|[Pp]earson|[Ss]pearman/.test(question)
+                ? 'Pearson 描述线性关系，Spearman 比较排序的一致性。两者都只使用两个变量都有值的单元，不能据此推断因果。'
+                : d.metrics.map((m) => m.name + '按“' + m.formula + '”计算。').join('') || d.goal;
     return {
       ...previous,
       source: suggestion ? 'model' : 'rules',
       design: { ...d, answer: unsafe ? local : answer || local },
     };
   }
+  const q = question;
+  const event = /台账|征地|土地征收|征收批次|企业登记|行政处罚|事件表/i.test(q);
+  const point = /点位|设施|医院|医疗|学校|教育|投诉|坑洞|POI|每万人|公园|药店|充电桩|公交站/i.test(q);
+  const line = /路网|道路|线网|河网|河流|水系/i.test(q);
+  const grid = /覆被|栅格|建成|建设用地|开发强度|绿地|耕地|水体|林地|土地利用|城镇扩张/i.test(q);
+  const spatialInput = event || point || line || grid || /双尺度|上卷/.test(q);
+  // A new research question starts a new topic. Scope-only edits and new inputs extend the current plan.
+  const fresh =
+    previous &&
+    spatialInput &&
+    !/增加|加上|加入|补充|再加|继续|也看|改用|还是|按记录/.test(q) &&
+    (/换个问题|换个课题|重新研究|重新分析|我想(?:了解|研究|知道|分析)/.test(q) ||
+      (previous.table && !/已有|表格|数值列/.test(q)));
+  if (fresh) previous = undefined;
   const i = inferIntent(question, previous?.design?.intent, suggestion);
+  const columns =
+    !spatialInput || hasObservationTable(question)
+      ? tableFromQuestion(question, i.region, suggestion?.variables)
+      : undefined;
+  const table = columns ?? (!spatialInput ? previous?.table : undefined);
+  if (table) {
+    const same = previous?.table?.variables.join('|') === table.variables.join('|');
+    const timeUnit = question.match(/(?:按|逐|每)(?:天|日|月|年|周|小时)/)?.[0];
+    const unit = timeUnit || (same ? i.scale : question.includes(i.scale) ? i.scale : '');
+    const scope = readIntent({ region: i.region, period: i.period, scale: unit });
+    let t = same && previous?.table ? previous.table : table;
+    if (previous?.table && !columns) {
+      const names = [...t.variables];
+      const replace = q.match(
+        /(?:把|将)?([^，。？！,?]+?)(?:换成|替换为|改成|改用)([^，。？！,?]{1,24})[。！]?$/,
+      );
+      const add = q.match(
+        /^(?:再)?(?:加上|加|增加|加入|补充)(?:一个指标|一项指标|指标)?[ ：:]*([^，。？！,?]{1,24})[。！]?$/,
+      );
+      if (replace) {
+        const at = names.findIndex((v) => replace[1].trim().endsWith(v));
+        if (at >= 0 && !names.includes(replace[2].trim())) names[at] = replace[2].trim();
+      } else if (
+        add &&
+        names.length < 6 &&
+        !names.includes(add[1].trim()) &&
+        !/方法|分析|相关|年份|数据|按天|比较/.test(add[1])
+      ) {
+        const extra = add[1].trim();
+        if (extra) names.push(extra);
+      }
+      if (names.length > t.variables.length)
+        t = {
+          ...t,
+          pairs: [
+            ...t.pairs,
+            ...pairOptions(names)
+              .filter((p) => p.right === names[names.length - 1])
+              .map((p) => p.id),
+          ],
+        };
+      t = { ...t, variables: names };
+    }
+    const p = tablePlan(t, scope, suggestion ? 'model' : 'rules', unsafe ? '' : answer);
+    if (
+      same &&
+      previous &&
+      i.region === previous.design?.intent.region &&
+      previous.table?.variables.join('|') === t.variables.join('|')
+    )
+      p.title = previous.title;
+    return p;
+  }
   const chicago = /芝加哥|chicago/i.test(question) && /坑洞|pothole/i.test(question);
   const weifang =
     /潍坊|weifang/i.test(question) && /征地|征收批次/i.test(question) && !/建成|覆被|征地面积/.test(question);
@@ -274,13 +350,10 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
         ? previous.domain
         : 'custom';
   const steps = new Set<Step>(
-    previous?.domain === domain ? previous.steps.filter((s) => s.enabled).map((s) => s.id) : [],
+    previous?.domain === domain && !previous.table
+      ? previous.steps.filter((s) => s.enabled).map((s) => s.id)
+      : [],
   );
-  const q = question;
-  const event = /台账|征地|土地征收|征收批次|企业登记|行政处罚|事件表/i.test(q);
-  const point = /点位|设施|医院|医疗|学校|教育|投诉|坑洞|POI|每万人|公园|药店|充电桩|公交站/i.test(q);
-  const line = /路网|道路|线网|河网|河流|水系/i.test(q);
-  const grid = /覆被|栅格|建成|建设用地|开发强度|绿地|耕地|水体|林地|土地利用|城镇扩张/i.test(q);
   const years = new Set(q.match(/(?:19|20)\d{2}/g) ?? []);
   const asksForChange = /两期|二期|变化|扩张|增量|增长|新增/.test(q);
   // A one-year restriction on the ledger alone says nothing about the two raster dates.
@@ -298,11 +371,11 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   if (!previous || /增加|加上|补充|加入|再加/.test(q)) {
     for (const id of suggested) {
       if (
-        (id === 'count' && (point || (!event && !grid && !line))) ||
-        (id === 'eventMatch' && (event || (!grid && !line && !point))) ||
-        (id === 'density' && (line || (!event && !grid && !point))) ||
-        (id === 'first' && (grid || (!event && !line && !point))) ||
-        (id === 'change' && !single && change) ||
+        (id === 'count' && (point || (!!i.point && q.includes(i.point)))) ||
+        (id === 'eventMatch' && (event || (!!i.event && q.includes(i.event)))) ||
+        (id === 'density' && (line || (!!i.line && q.includes(i.line)))) ||
+        (id === 'first' && (grid || (!!i.cover && q.includes(i.cover)))) ||
+        (id === 'change' && !single && change && (grid || (!!i.cover && q.includes(i.cover)))) ||
         (id === 'rate' && /人口|人均|万人/.test(q)) ||
         (id === 'lisa' && /集聚|热点|冷点|自相关|LISA|Moran|集群/i.test(q)) ||
         (id === 'correlation' &&
@@ -354,10 +427,18 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
   remove(/(?:取消|去掉|不做|不要|不看|移除).{0,3}(?:集聚|热点|自相关|LISA|Moran)/i, 'lisa');
   remove(/(?:取消|去掉|不做|不要|不看|移除).{0,3}相关/, 'correlation');
   remove(/(?:取消|去掉|不做|不要|移除).{0,3}(?:双尺度|上卷)/, 'scaleCompare', 'rollup');
-  remove(/(?:取消|去掉|不做|不要|移除).{0,3}(?:路网|线网|河网)/, 'density');
+  remove(/(?:取消|去掉|不做|不要|移除).{0,3}(?:路网|线网|河网|道路|河流|水系)/, 'density');
+  remove(
+    /(?:取消|去掉|不做|不要|不看|移除).{0,3}(?:台账|征地|事件表)/,
+    'eventMatch',
+    'rollup',
+    'scaleCompare',
+    'audit',
+  );
+  remove(/(?:取消|去掉|不做|不要|不看|移除).{0,3}(?:建成区|绿地|栅格|覆被)/, 'first', 'change');
   remove(/(?:取消|去掉|不做|不要|移除).{0,3}人口/, 'rate');
   const p = makePlan(q, domain, [...steps], suggestion ? 'model' : 'rules');
-  if (previous && previous.domain === domain) {
+  if (previous && previous.domain === domain && !previous.table) {
     if (!/巷道|街道|合计|全部/.test(q)) p.selection = previous.selection;
     if (domain === 'weifang' && !/20\d\d/.test(q)) p.year = previous.year;
     if (domain === 'custom') p.title = previous.title;
@@ -389,6 +470,38 @@ export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: S
 function validateShape(raw: unknown): GuidePlan {
   if (!raw || typeof raw !== 'object') throw Error('研究方案无效');
   const p = raw as GuidePlan;
+  if (p.table !== undefined) {
+    const { variables, pairs, methods } = p.table ?? {};
+    const unique = (arr: unknown, n: number): arr is string[] =>
+      Array.isArray(arr) &&
+      arr.length <= n &&
+      new Set(arr).size === arr.length &&
+      arr.every((x) => typeof x === 'string');
+    if (
+      p.domain !== 'custom' ||
+      !unique(variables, 6) ||
+      variables.length < 2 ||
+      variables.some((v) => !short(v) || short(v) !== v) ||
+      !unique(pairs, 15) ||
+      pairs.some((id) => !pairOptions(variables).some((opt) => opt.id === id)) ||
+      !unique(methods, 2) ||
+      methods.some((m) => !['pearson', 'spearman'].includes(m)) ||
+      !Array.isArray(p.roles) ||
+      p.roles.length !== 1 ||
+      p.roles[0]?.id !== 'observations' ||
+      !Array.isArray(p.steps) ||
+      p.steps.length !== 1 ||
+      p.steps[0]?.id !== 'correlation' ||
+      p.steps[0]?.enabled !== true
+    )
+      throw Error('请核对表格指标、比较组合与方法');
+    const next = tablePlan(
+      { variables, pairs, methods },
+      readIntent(p.design?.intent),
+      p.source === 'model' ? 'model' : 'rules',
+    );
+    return { ...next, title: str(p.title, 80) || next.title };
+  }
   if (
     !domainKeys.includes(p.domain) ||
     !Array.isArray(p.roles) ||
@@ -485,7 +598,7 @@ function validateShape(raw: unknown): GuidePlan {
 export function validateGuide(raw: unknown, draft = false): GuidePlan {
   const p = validateShape(raw);
   const d = (raw as GuidePlan).design;
-  p.design = describe(p, readIntent(d?.intent), short(d?.answer, 300));
+  p.design = describe(p, p.table ? p.design!.intent : readIntent(d?.intent), short(d?.answer, 300));
   if (!draft && p.design.blockers.length) throw Error(p.design.blockers.join(' '));
   return p;
 }
@@ -538,7 +651,12 @@ export async function planGuide(
       fallback.agent = { fallback: reason };
     }
   }
-  if (!previous && fallback.domain === 'custom' && !fallback.steps.length) {
+  if (
+    !previous &&
+    fallback.domain === 'custom' &&
+    !fallback.steps.length &&
+    !/^(?:你好|您好|hello|hi|嗨)[！!。\s]*$/i.test(question)
+  ) {
     const step = await semantic(question);
     if (step) {
       const p = makePlan(question, 'custom', [], 'bge');
@@ -578,6 +696,7 @@ export function createGuideRouter(pool: Pool) {
       if (prior) {
         if (
           prior.domain === 'custom' &&
+          !prior.table &&
           Array.isArray(prior.steps) &&
           prior.steps.every((s: { id: Step }) => ['lisa', 'correlation'].includes(s?.id))
         ) {

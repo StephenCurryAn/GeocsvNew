@@ -19,7 +19,7 @@ export function Proposal({
     <>
       <div className="gp-scope">
         <span>{region || '地区待确认'}</span>
-        <span>{scale || '建议街道或乡镇'}</span>
+        <span>{scale || (plan.table ? '按行比较' : '建议街道或乡镇')}</span>
         <span>{plan.domain === 'weifang' ? plan.year + ' 年' : period || '时间待确认'}</span>
         <button onClick={() => document.getElementById('gp-data')?.scrollIntoView()}>
           <FileSearch />
@@ -40,27 +40,29 @@ export function Proposal({
           {x}
         </p>
       ))}
-      <section>
-        <h3>研究路径</h3>
-        {d.paths.map((x, index) => (
-          <div className="gp-path" key={x.title}>
-            <span>{String(index + 1).padStart(2, '0')}</span>
-            <strong>{x.title}</strong>
-            <p>{x.detail}</p>
-            {x.action ? (
-              <button onClick={() => change(adjustPlan(plan, x.action!))}>
-                切换 <ArrowUpRight />
-              </button>
-            ) : d.paths.some((a) => a.action) ? (
-              <small>
-                <Check />
-                当前
-              </small>
-            ) : null}
-          </div>
-        ))}
-      </section>
-      {d.metrics.length > 0 && (
+      {d.paths.length > 0 && (
+        <section>
+          <h3>研究路径</h3>
+          {d.paths.map((x, index) => (
+            <div className="gp-path" key={x.title}>
+              <span>{String(index + 1).padStart(2, '0')}</span>
+              <strong>{x.title}</strong>
+              <p>{x.detail}</p>
+              {x.action ? (
+                <button onClick={() => change(adjustPlan(plan, x.action!))}>
+                  切换 <ArrowUpRight />
+                </button>
+              ) : d.paths.some((a) => a.action) ? (
+                <small>
+                  <Check />
+                  当前
+                </small>
+              ) : null}
+            </div>
+          ))}
+        </section>
+      )}
+      {!plan.table && d.metrics.length > 0 && (
         <section id="gp-metrics">
           <h3>指标与口径</h3>
           {d.metrics.map((m, index) => (

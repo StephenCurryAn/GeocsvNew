@@ -1,5 +1,5 @@
 import { AccountButton } from '../Account';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -89,6 +89,12 @@ export function PlannerShell({
 }) {
   const { dark, changeMode } = useWorkbenchAppearance();
   const [show, toggle] = useState(() => window.innerWidth >= 960);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 960px)');
+    const resize = () => toggle(desktop.matches);
+    desktop.addEventListener('change', resize);
+    return () => desktop.removeEventListener('change', resize);
+  }, []);
   const member = useMember();
   const [settings, edit] = useState<Summary>();
   const current = chats.find((c) => c.id === active.id);

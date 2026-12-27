@@ -1,13 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useChats } from './useChats';
 import { PlannerShell } from './PlannerShell';
+import { CalculationSteps, ObservationColumns, TableResults } from './CalculationSteps';
+import {
+  checkColumns,
+  initialColumns,
+  compareRows,
+  type ColumnSelection,
+  type Comparison,
+} from './observations';
+import Papa from 'papaparse';
 import { Proposal } from './Proposal';
 import {
   type Chat,
   type AgentInfo,
   type AgentMode,
   requirements,
-  stepHelp,
+  tableFromQuestion,
+  tablePlan,
   candidates,
   type Asset,
   plannerInput,
@@ -15,10 +25,8 @@ import {
   readIntent,
   request,
   steps,
-  updateSteps,
   type Plan,
   type Role,
-  type Step,
   type Template,
 } from './guideData';
 import {
@@ -34,6 +42,7 @@ import {
 import './guide.css';
 
 const accept: Record<Role, string> = {
+  observations: '.csv',
   areas: '.geojson,.json',
   points: '.geojson,.json,.csv',
   lines: '.geojson,.json',
@@ -46,19 +55,6 @@ const accept: Record<Role, string> = {
   townUnits: '.geojson',
   villageUnits: '.geojson',
 };
-const localSteps: Step[] = [
-  'count',
-  'rate',
-  'density',
-  'first',
-  'change',
-  'eventMatch',
-  'rollup',
-  'scaleCompare',
-  'lisa',
-  'correlation',
-];
-
 function emptyChat(): Chat {
   return { id: crypto.randomUUID(), turns: [] };
 }
@@ -97,7 +93,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   const [out, setOut] = useState<Outcome[]>([]);
   const [saveName, setSaveName] = useState('');
   const [saved, setSaved] = useState(false);
-  const [advanced, expand] = useState(false);
+  const [observationFields, mapFields] = useState<ColumnSelection>({ key: '', values: [] });
+  const [comparisons, report] = useState<Comparison>();
+  const tableIssue = plan?.table && files.observations ? checkColumns(plan.table, observationFields) : '';
+  const actionable = !!plan && (plan.domain !== 'custom' || !!plan.table || !!plan.design?.metrics.length);
 
   useEffect(() => {
     let alive = true;
@@ -140,23 +139,38 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     if (next.agent) next = { ...next, agent: { ...next.agent, edited: true } };
     saveChat({ ...active, turns: [...active.turns.slice(0, -1), { ...turn, plan: next }] });
     setOut([]);
+    report(undefined);
     setSaved(false);
     fail('');
   }
   function resetFiles() {
+    mapFields({ key: '', values: [] });
     setFiles({});
     setCols({});
     setMapping(mappings({}));
   }
   function open(c = emptyChat()) {
+    // Lift old correlation-only drafts on read. No model request or database rewrite on open.
+    const last = c.turns.at(-1);
+    if (
+      last &&
+      last.plan.domain === 'custom' &&
+      !last.plan.table &&
+      !last.plan.design?.metrics.length &&
+      last.plan.steps.every((s) => s.id === 'correlation')
+    ) {
+      const i = readIntent(last.plan.design?.intent);
+      const t = tableFromQuestion(last.question, i.region);
+      if (t) c = { ...c, turns: [...c.turns.slice(0, -1), { ...last, plan: tablePlan(t, i, 'rules') }] };
+    }
     remember(c.turns.length ? c.id : undefined);
     setActive(c);
     setQ('');
     setOut([]);
+    report(undefined);
     setSaved(false);
     setSaveName('');
     fail('');
-    expand(false);
     resetFiles();
     const targetClass = c.turns.at(-1)?.plan.design?.intent.targetClass;
     if (targetClass) setMapping((m) => ({ ...m, targetClass }));
@@ -195,6 +209,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       const old = plan?.design?.intent,
         now = next.design?.intent;
       if (
+        plan?.table?.variables.join('|') !== next.table?.variables.join('|') ||
         old?.region !== now?.region ||
         old?.scale !== now?.scale ||
         old?.period !== now?.period ||
@@ -208,8 +223,9 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       if (now?.targetClass) setMapping((m) => ({ ...m, targetClass: now.targetClass }));
       saveChat({ ...active, turns: [...active.turns, { question, plan: next }] }, true);
       setOut([]);
+      report(undefined);
       setSaved(false);
-      expand(false);
+      setSaveName('');
     } catch (e) {
       fail((e as Error).message);
       setQ(question);
@@ -280,7 +296,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
         ).test(file.name)
       )
         throw Error('文件格式不符合该角色要求');
+      if (role === 'observations' && file.size > 20 * 1024 * 1024)
+        throw Error('请先筛选研究范围，指标表不能超过 20 MB');
       const c = await columns(file, role);
+      if (role === 'observations' && plan?.table) mapFields(initialColumns(plan.table, c));
       const next = { ...cols, [role]: c };
       setCols(next);
       setFiles((f) => ({ ...f, [role]: file }));
@@ -296,6 +315,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       for (const k of keys[role] ?? []) keep[k] = automatic[k];
       setMapping(keep);
       setOut([]);
+      report(undefined);
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -310,6 +330,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     setFiles(f);
     setCols(c);
     setOut([]);
+    report(undefined);
   }
   function select(id: string) {
     if (!plan) return;
@@ -328,9 +349,23 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     }
     fail('');
     setOut([]);
+    report(undefined);
     wait('核对方案');
     try {
       const valid = await request<Plan>('/guide/confirm', { plan });
+      if (valid.table && files.observations) {
+        wait('比较所选指标');
+        const parsed = Papa.parse<Record<string, string>>(await files.observations.text(), {
+          header: true,
+          skipEmptyLines: 'greedy',
+        });
+        if (parsed.errors.length || !parsed.data.length) throw Error('请检查 CSV 表头和各行列数');
+        report(compareRows(valid.table, observationFields, parsed.data));
+        requestAnimationFrame(() =>
+          document.querySelector('.gs-results')?.scrollIntoView({ block: 'nearest' }),
+        );
+        return;
+      }
       const results =
         valid.domain === 'custom'
           ? await executeCustom(valid, files, mapping, wait)
@@ -411,8 +446,10 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     >
       <fieldset
         disabled={!!busy}
-        onChangeCapture={() => {
+        onChangeCapture={(event) => {
+          if ((event.target as Element).closest('.guide-save')) return;
           if (out.length) setOut([]);
+          report(undefined);
           fail('');
         }}
       >
@@ -444,6 +481,18 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
               </small>
             </div>
             {plan.agent?.fallback && <p className="gp-note">{plan.agent.fallback}，已按本地规则规划。</p>}
+            {!actionable && (
+              <>
+                <p className="gp-answer">
+                  {plan.design?.answer || '想了解什么现象？可以告诉我想比较的指标，或者你手头有哪些数据。'}
+                </p>
+                {plan.design?.intent.limitation && <p className="gp-note">{plan.design.intent.limitation}</p>}
+              </>
+            )}
+          </>
+        )}
+        {plan && actionable && (
+          <>
             <Proposal plan={plan} change={setPlan} missing={missing} />
             {plan.domain === 'weifang' && (
               <label className="guide-field">
@@ -479,6 +528,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                 <small>可同时选择多个口径，分别生成研究结果。</small>
               </section>
             )}
+            <CalculationSteps key={active.id + ':' + active.turns.length} plan={plan} change={setPlan} />
             <section id="gp-data" className={plan.domain === 'custom' ? '' : 'guide-ready'}>
               <h3>所需数据与来源</h3>
               {plan.domain === 'custom' && (
@@ -490,7 +540,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                       : '库中候选按文件类型筛选，优先显示同名地区。请核对范围、年份和字段后绑定。'}
                 </small>
               )}
-              {initialRunId && plan.domain === 'custom' && !files.areas && (
+              {initialRunId && !plan.table && plan.domain === 'custom' && !files.areas && (
                 <div className="guide-role">
                   <small>可使用当前研究边界。大型边界可能超过 40 MB 上传限制。</small>
                   <button disabled={!!busy} onClick={() => void bindCurrent()}>
@@ -569,7 +619,15 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                   </div>
                 );
               })}
-              {plan.domain === 'custom' && (
+              {plan.table && cols.observations && (
+                <ObservationColumns
+                  table={plan.table}
+                  cols={cols.observations}
+                  value={observationFields}
+                  change={mapFields}
+                />
+              )}
+              {!plan.table && plan.domain === 'custom' && (
                 <div className="guide-fields">
                   {field('areas', 'code', '区域编码')}
                   {field('areas', 'name', '区域名称', true)}
@@ -621,47 +679,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
               )}
               <small>{plan.note}</small>
             </section>
-            <section>
-              <div className="guide-section-head">
-                <h3>计算步骤</h3>
-                {plan.domain !== 'weifang' && (
-                  <button onClick={() => expand(!advanced)}>{advanced ? '收起编辑' : '编辑步骤'}</button>
-                )}
-              </div>
-              <ol className="guide-chain">
-                {plan.steps
-                  .filter((s) => s.enabled)
-                  .map((s) => (
-                    <li key={s.id}>
-                      <strong>{s.label}</strong>
-                      <small>
-                        {plan.domain === 'custom'
-                          ? stepHelp[s.id]
-                          : s.id === 'lisa'
-                            ? '对所选投诉口径分别做空间检验。'
-                            : null}
-                      </small>
-                    </li>
-                  ))}
-              </ol>
-              {advanced && (
-                <div className="guide-options">
-                  {localSteps
-                    .filter((s) => plan.domain !== 'chicago' || ['count', 'lisa', 'correlation'].includes(s))
-                    .map((id) => (
-                      <label key={id}>
-                        <input
-                          type="checkbox"
-                          checked={plan.steps.some((s) => s.id === id && s.enabled)}
-                          onChange={(e) => setPlan(updateSteps(plan, id, e.target.checked))}
-                        />
-                        {steps[id]}
-                      </label>
-                    ))}
-                </div>
-              )}
-            </section>
-            {!!plan.design?.questions.length && (
+            {!!plan.design?.questions.length && !comparisons && !out.length && (
               <section>
                 <h3>还需要确认</h3>
                 {plan.design.questions.map((q) => (
@@ -669,29 +687,35 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                 ))}
               </section>
             )}
-            <details className="guide-save">
-              <summary>另存跨城市模板</summary>
-              <div>
-                <input
-                  value={saveName}
-                  onChange={(e) => setSaveName(e.target.value)}
-                  placeholder="模板名称"
-                />
-                <button disabled={!!busy || !saveName.trim()} onClick={() => void save()}>
-                  保存
-                </button>
-              </div>
-              {saved && (
-                <small>
-                  {plan.domain === 'weifang'
-                    ? '已保存双尺度模板。请重新绑定两级边界与带编码的事件表。'
-                    : '模板已保存，可重新绑定其他城市的数据。'}
-                </small>
-              )}
-            </details>
+            {!plan.design?.blockers.length && (
+              <details key={active.id + active.turns.length} className="guide-save">
+                <summary>保存为研究模板（可选）</summary>
+                <p>
+                  保留这套分析方法，之后可以换个城市或时间再用。模板不包含本次文件和计算结果，使用时需重新选择数据。
+                </p>
+                <div>
+                  <input
+                    value={saveName}
+                    onChange={(e) => setSaveName(e.target.value)}
+                    placeholder="模板名称"
+                  />
+                  <button disabled={!!busy || !saveName.trim()} onClick={() => void save()}>
+                    保存
+                  </button>
+                </div>
+                {saved && (
+                  <small>
+                    {plan.domain === 'weifang'
+                      ? '已保存双尺度模板。请重新绑定两级边界与带编码的事件表。'
+                      : '模板已保存，可重新绑定其他城市的数据。'}
+                  </small>
+                )}
+              </details>
+            )}
           </>
         )}
 
+        {plan?.table && comparisons && <TableResults table={plan.table} results={comparisons} />}
         {out.length > 0 && (
           <section className="guide-results">
             <h3>打开研究结果</h3>
@@ -709,34 +733,39 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
             ))}
           </section>
         )}
-        <div className="guide-actions">
-          <span>
-            {out.length
-              ? '运行完成，可打开结果查看地图与指标'
-              : plan?.design?.blockers.length
-                ? '请先解决方案中的限制'
-                : missing
-                  ? '还需绑定 ' + missing + ' 项数据'
-                  : needsClass
-                    ? '请按图例填写目标类别编码'
-                    : '核对口径后再运行'}
-          </span>
-          {plan && !out.length && (
-            <button
-              className="guide-primary"
-              disabled={
-                !!busy ||
-                !!missing ||
-                !!needsClass ||
-                !!plan.design?.blockers.length ||
-                (plan.alternatives.length > 0 && !plan.selection.length)
-              }
-              onClick={() => void run()}
-            >
-              {busy || '确认并运行'}
-            </button>
-          )}
-        </div>
+        {actionable && !comparisons && (
+          <div className="guide-actions">
+            <span>
+              {out.length
+                ? '运行完成，可打开结果查看地图与指标'
+                : plan?.design?.blockers.length
+                  ? '请先解决方案中的限制'
+                  : missing
+                    ? '还需绑定 ' + missing + ' 项数据'
+                    : tableIssue
+                      ? tableIssue
+                      : needsClass
+                        ? '请按图例填写目标类别编码'
+                        : '核对口径后再运行'}
+            </span>
+            {plan && !out.length && (
+              <button
+                className="guide-primary"
+                disabled={
+                  !!busy ||
+                  !!missing ||
+                  !!needsClass ||
+                  !!tableIssue ||
+                  !!plan.design?.blockers.length ||
+                  (plan.alternatives.length > 0 && !plan.selection.length)
+                }
+                onClick={() => void run()}
+              >
+                {busy || '确认并运行'}
+              </button>
+            )}
+          </div>
+        )}
       </fieldset>
     </PlannerShell>
   );

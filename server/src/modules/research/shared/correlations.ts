@@ -1,5 +1,6 @@
 function pearson(x: number[], y: number[]): number | null {
-  if (x.length < 2) return null;
+  // Rounding in the mean can otherwise turn a constant decimal column into a spurious correlation.
+  if (x.length < 2 || x.every((v) => v === x[0]) || y.every((v) => v === y[0])) return null;
   const mx = x.reduce((s, v) => s + v / x.length, 0),
     my = y.reduce((s, v) => s + v / y.length, 0);
   let xx = 0,
@@ -18,7 +19,7 @@ function pearson(x: number[], y: number[]): number | null {
 function ranks(values: number[]): number[] {
   const ordered = values.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
   const result = Array<number>(values.length);
-  for (let i = 0; i < ordered.length; ) {
+  for (let i = 0; i < ordered.length;) {
     let j = i + 1;
     while (j < ordered.length && ordered[j].v === ordered[i].v) j++;
     for (let k = i; k < j; k++) result[ordered[k].i] = (i + 1 + j) / 2;
@@ -26,8 +27,14 @@ function ranks(values: number[]): number[] {
   }
   return result;
 }
-export function correlations(pairs: { x: number; y: number }[]) {
+export function correlations(
+  pairs: { x: number; y: number }[],
+  methods: readonly ('pearson' | 'spearman')[] = ['pearson', 'spearman'],
+) {
   const x = pairs.map((p) => p.x),
     y = pairs.map((p) => p.y);
-  return { pearson: pearson(x, y), spearman: pearson(ranks(x), ranks(y)) };
+  return {
+    pearson: methods.includes('pearson') ? pearson(x, y) : null,
+    spearman: methods.includes('spearman') ? pearson(ranks(x), ranks(y)) : null,
+  };
 }

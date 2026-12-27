@@ -547,29 +547,6 @@
   border-radius: 3px;
   font-size: 13px;
 }
-.guide-chain {
-  counter-reset: step;
-  list-style: none;
-}
-.guide-chain li {
-  display: grid;
-  grid-template-columns: 26px 230px 1fr;
-  gap: 7px;
-  align-items: baseline;
-  padding: 6px 0;
-}
-.guide-chain li:before {
-  counter-increment: step;
-  content: counter(step, decimal-leading-zero);
-  font: 13px var(--mono);
-  color: var(--rubric);
-}
-.guide-chain strong {
-  font-weight: 500;
-}
-.gp .guide-chain small {
-  font-size: 13px;
-}
 .guide-save > div {
   margin-top: 10px;
 }
@@ -650,13 +627,6 @@
   }
   .guide-role > div:first-child {
     flex-basis: 100%;
-  }
-  .guide-chain li {
-    grid-template-columns: 26px 1fr;
-    gap: 0 5px;
-  }
-  .guide-chain small {
-    grid-column: 2;
   }
   .gp footer {
     padding-bottom: 10px;

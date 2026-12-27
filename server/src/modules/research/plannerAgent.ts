@@ -7,6 +7,7 @@ export type Suggestion = Partial<
   Pick<Intent, 'region' | 'scale' | 'event' | 'point' | 'line' | 'cover' | 'limitation'>
 > & {
   steps?: Step[];
+  variables?: string[];
   answer?: string;
   hypothesis?: string;
   review?: string;
@@ -42,9 +43,10 @@ export async function plannerHistory(
   }));
 }
 const system = `你是 GeoCSV 的空间研究规划师。把自然语言转为可审查的设计，回答最新问题。
-只返回 JSON {"region":"","scale":"","event":"","point":"","line":"","cover":"","steps":[],"answer":"","hypothesis":"","review":"","data":[{"role":"areas","tip":""}],"limitation":""}。
+只返回 JSON {"region":"","scale":"","event":"","point":"","line":"","cover":"","variables":[],"steps":[],"answer":"","hypothesis":"","review":"","data":[{"role":"areas","tip":""}],"limitation":""}。
 history 供理解追问。previous 是用户最后确认或编辑的条件，优先于更早记录，当前问题优先。地名、尺度、研究对象仅抽取问题中的原词，未知留空。
-steps 用 count 点位、rate 每万人、eventMatch 台账、density 线网、first 单期占比、change 两期变化、correlation 相关、lisa 集聚。征地与建成区需同时保留台账、分类栅格、相关。以 suppliedDesign 的口径、指标和限制为准，仅前两个变量配对。
+若问题比较若干已有数值指标，按提问顺序抽取 2–6 个可逐行对齐的变量原词至 variables，steps 只选 correlation。没有明确空间任务时不假定需要行政区边界，不默认街道或乡镇。首次提问先用通俗语言说明一行代表什么，举例解释一个可选的指标口径，不假定单位。此时不要预判系数方向，不重复下方已解释的统计术语。表格可任选变量对以及 Pearson 或 Spearman。若变量需要先从空间数据计算，variables 留空，使用下列空间步骤。
+空间 steps 用 count 点位、rate 每万人、eventMatch 台账、density 线网、first 单期占比、change 两期变化、correlation 相关、lisa 集聚。对需要从不同数据源计算的变量，保留每个变量各自的输入及前置步骤。若已有对齐好的数值表，不要求从原始空间数据重新计算。空间流程按 suppliedDesign 的口径、指标和限制，仅前两个变量配对。不得加入无关的主题或步骤。
 answer 用一两句中文直接回应最新疑问。首次提问解释为什么推荐这条路径，给出一个具体的判断依据。不要复述已经显示的 goal 和指标公式。使用中文短句，不写分号。hypothesis 给一条可被数据否定的具体假设，以“是否”提问。review 给出针对该假设的一条核验办法，说明何时不能下结论。追问解释时可省略后两项。
 suppliedDesign.inputs 记录当前输入，builtin 是内置样本，selected 只表示已在界面选择，missing 表示仍需准备。不能假定文件已验证。
 data 仅从 inputs 的 role 中选择最多三项，tip 各给一句具体的数据准备或质量核查方法。只建议查找方向，不指定未经核实的网址、文件、数量、类别编码或可用性。
@@ -60,6 +62,7 @@ function valid(v: unknown): v is Suggestion {
     Object.keys(a).every((k) =>
       [
         'steps',
+        'variables',
         'region',
         'scale',
         'event',
@@ -73,6 +76,10 @@ function valid(v: unknown): v is Suggestion {
         'limitation',
       ].includes(k),
     ) &&
+    (a.variables === undefined ||
+      (Array.isArray(a.variables) &&
+        a.variables.length <= 6 &&
+        a.variables.every((x) => textOk(x) && x.length <= 36))) &&
     Array.isArray(a.steps) &&
     a.steps.length <= Object.keys(steps).length &&
     a.steps.every((s) => typeof s === 'string' && Object.prototype.hasOwnProperty.call(steps, s)) &&
@@ -98,6 +105,7 @@ function inputs(draft: Plan, previous: Plan | undefined, selected: Role[]) {
   const next = draft.design?.intent;
   const sameScope =
     previous?.domain === draft.domain &&
+    previous.table?.variables.join('|') === draft.table?.variables.join('|') &&
     old &&
     next &&
     (['region', 'period', 'scale', 'point', 'line', 'cover', 'event'] as const).every(
@@ -124,12 +132,14 @@ export function suggest(
       history,
       previous: previous && {
         intent: previous.design?.intent,
+        table: previous.table,
         steps: previous.steps.filter((s) => s.enabled).map((s) => s.id),
         selection: previous.selection,
         year: previous.year,
       },
       suppliedDesign: {
         goal: d.goal,
+        table: draft.table,
         metrics: d.metrics,
         blockers: d.blockers,
         inputs: inputs(draft, previous, selected),
