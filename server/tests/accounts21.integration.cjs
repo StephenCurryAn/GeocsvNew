@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const express = require('express');
 const { createResearchRouter } = require('../src/modules/research/router');
+const { plannerHistory } = require('../src/modules/research/plannerAgent');
 const { ruleGuide } = require('../src/modules/research/guide');
 const url = process.env.TEST_DATABASE_URL;
 
@@ -56,6 +57,19 @@ test('research accounts isolate retained chats and revoke old sessions', { skip:
   await a(legacy + '/import', 'POST', { turns: [turn] });
   assert.equal((await a(legacy)).turns.length, 2);
   await a(legacy + '?revision=1', 'DELETE');
+  const historyId = randomUUID();
+  const turns = Array.from({ length: 7 }, (_, i) => ({
+    question: String(i),
+    plan: { ...turn.plan, source: i === 5 ? 'rules' : 'model' },
+  }));
+  await a('/chats/' + historyId + '/import', 'POST', { turns });
+  assert.deepEqual(
+    (await plannerHistory(pool, guest.id, historyId, 1)).map((t) => t.question),
+    ['0', '3', '4', '6'],
+  );
+  await assert.rejects(plannerHistory(pool, randomUUID(), historyId, 1), /不可见/);
+  await assert.rejects(plannerHistory(pool, guest.id, historyId, 2), /不可见/);
+  await a('/chats/' + historyId + '?revision=1', 'DELETE');
   const short = await a(path, 'PUT', { revision: 0, turn });
   assert.ok(short.expires);
   await a(path, 'PUT', { revision: 1, keep: true }, 400);

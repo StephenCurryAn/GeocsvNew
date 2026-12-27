@@ -663,3 +663,42 @@
     text-overflow: ellipsis;
   }
 }
+
+.gp .gp-compose select {
+  width: auto;
+  max-width: min(54vw, 220px);
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 520;
+  padding: 4px 0;
+  cursor: pointer;
+  margin-right: auto;
+}
+.gp .gp-compose select option {
+  background: var(--panel);
+  color: var(--ink);
+}
+.gp-keyhelp {
+  margin-right: 14px;
+}
+.gp-review {
+  margin: 10px 0 16px;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.gp-review summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+}
+.gp .guide-role small.gp-tip {
+  color: var(--accent);
+  line-height: 1.6;
+}
+@media (max-width: 660px) {
+  .gp-keyhelp {
+    display: none;
+  }
+}

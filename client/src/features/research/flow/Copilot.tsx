@@ -438,9 +438,7 @@ export function Copilot(p: Props) {
         ) : evidence ? (
           <article className="desk-turn">
             <strong>{evidence.question}</strong>
-            <small>
-              {p.provider ? evidence.channel.replace('云端摘录', p.provider + ' 摘录') : evidence.channel}
-            </small>
+            <small>{evidence.channel}</small>
             {out && !outside && (
               <>
                 <button className="desk-cite" onClick={() => p.inspect(out.id)}>
@@ -541,13 +539,15 @@ export function Copilot(p: Props) {
           <footer>
             <select
               aria-label="解析方式"
-              title="自动模式优先本地，云端可接收问题、字段与内置方法。云端模型模式还会发送候选资料片段。"
+              title="自动模式在本地处理简单指令，云端可接收复杂问题、字段与内置方法。云端模型模式还会发送候选资料片段。"
               value={mode}
               onChange={(e) => switchMode(e.target.value as typeof mode)}
             >
               <option value="local">{p.semantic ? '本地 BGE' : '本地规则'}</option>
-              <option value="auto">自动 · 本地优先</option>
-              <option value="model">{p.provider || '云端模型'}</option>
+              <option value="auto">自动 · {p.provider || '本地'}</option>
+              <option value="model" disabled={!p.provider}>
+                {p.provider || '云端未配置'}
+              </option>
             </select>
             <button
               className="desk-primary"

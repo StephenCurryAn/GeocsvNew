@@ -4,6 +4,8 @@ import { PlannerShell } from './PlannerShell';
 import { Proposal } from './Proposal';
 import {
   type Chat,
+  type AgentInfo,
+  type AgentMode,
   requirements,
   stepHelp,
   candidates,
@@ -74,7 +76,11 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
   const [question] = useState(() => sessionStorage.getItem(plannerInput) || '');
   const [q, setQ] = useState('');
   const [pending, setPending] = useState('');
-  const { chats, read, store, manage, notice, saving, legacy, importLegacy, importing } = useChats();
+  const [agent, configure] = useState<AgentInfo>();
+  const [mode, setMode] = useState<AgentMode>(() =>
+    sessionStorage.getItem('geocsv.planner.local') === '1' ? 'local' : 'auto',
+  );
+  const { chats, read, store, context, manage, notice, saving, legacy, importLegacy, importing } = useChats();
   const [active, setActive] = useState<Chat>(emptyChat);
   const [assets, setAssets] = useState<Asset[]>();
   const [libraryFailed, setLibraryFailed] = useState(false);
@@ -95,6 +101,13 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
 
   useEffect(() => {
     let alive = true;
+    request<AgentInfo>('/guide/agent')
+      .then((info) => {
+        if (alive) configure(info);
+      })
+      .catch(() => {
+        if (alive) configure({ configured: false });
+      });
     fetch('/api/research/assets')
       .then((r) => {
         if (!r.ok) throw Error();
@@ -124,6 +137,7 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     const turn = active.turns.at(-1);
     if (!turn) return;
     if (next.domain !== 'custom') next = { ...next, design: describe(next, readIntent(next.design?.intent)) };
+    if (next.agent) next = { ...next, agent: { ...next.agent, edited: true } };
     saveChat({ ...active, turns: [...active.turns.slice(0, -1), { ...turn, plan: next }] });
     setOut([]);
     setSaved(false);
@@ -171,7 +185,13 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
     fail('');
     scrollToTurn();
     try {
-      const next = await request<Plan>('/guide/plan', { question, previous: plan });
+      const next = await request<Plan>('/guide/plan', {
+        question,
+        previous: plan,
+        mode,
+        selected: plan?.roles.filter((r) => !!files[r.id]).map((r) => r.id),
+        context: plan && mode !== 'local' ? await context(active.id) : undefined,
+      });
       const old = plan?.design?.intent,
         now = next.design?.intent;
       if (
@@ -378,6 +398,12 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
       input={q}
       setInput={setQ}
       ask={propose}
+      agent={agent}
+      mode={mode}
+      choose={(m) => {
+        setMode(m);
+        sessionStorage.setItem('geocsv.planner.local', m === 'local' ? '1' : '0');
+      }}
       pending={pending}
       busy={busy}
       error={error || notice}
@@ -401,10 +427,23 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                 value={plan.title}
                 onChange={(e) => setPlan({ ...plan, title: e.target.value })}
               />
-              <small>
-                {{ model: '云端规划', bge: '本地语义', rules: '本地规则', template: '研究模板' }[plan.source]}
+              <small title={plan.agent?.model}>
+                {
+                  {
+                    model: plan.agent?.provider || '云端规划',
+                    bge: '本地语义',
+                    rules: '本地规则',
+                    template: '研究模板',
+                  }[plan.source]
+                }
+                {plan.agent?.edited
+                  ? ' · 已手动调整'
+                  : plan.agent?.context
+                    ? ' · 参考 ' + plan.agent.context + ' 轮对话'
+                    : ''}
               </small>
             </div>
+            {plan.agent?.fallback && <p className="gp-note">{plan.agent.fallback}，已按本地规则规划。</p>}
             <Proposal plan={plan} change={setPlan} missing={missing} />
             {plan.domain === 'weifang' && (
               <label className="guide-field">
@@ -476,6 +515,9 @@ export function Guide({ initialRunId }: { initialRunId?: string }) {
                               : r.label}
                       </b>
                       {plan.domain !== 'chicago' && <small>{requirements(r.id, plan.design)}</small>}
+                      {plan.design?.guidance?.tips[r.id] && (
+                        <small className="gp-tip">{plan.design.guidance.tips[r.id]}</small>
+                      )}
                       <small className="gp-status">
                         {r.builtin
                           ? '已就绪'

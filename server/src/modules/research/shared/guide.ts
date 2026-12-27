@@ -40,7 +40,10 @@ export type Intent = {
   targetClass: string;
   limitation: string;
 };
+export type AgentMode = 'auto' | 'local' | 'model';
+export type AgentInfo = { configured: boolean; provider?: string; model?: string };
 export type Design = {
+  guidance?: { hypothesis: string; review: string; tips: Partial<Record<Role, string>> };
   intent: Intent;
   goal: string;
   answer: string;
@@ -53,6 +56,7 @@ export type Design = {
 
 export type Plan = {
   design?: Design;
+  agent?: { provider?: string; model?: string; fallback?: string; context?: number; edited?: boolean };
   title: string;
   domain: 'chicago' | 'weifang' | 'custom';
   roles: { id: Role; label: string; builtin: boolean }[];

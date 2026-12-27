@@ -18,7 +18,7 @@ import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { ChatSettings } from './ChatSettings';
 import type { Summary, Settings } from './useChats';
 import { useMember } from '../identity';
-import type { Chat, Template } from './guideData';
+import type { Chat, Template, AgentMode, AgentInfo } from './guideData';
 
 const examples = [
   ['城市发展', '我想知道南京市的征地和建成区的关系'],
@@ -46,6 +46,9 @@ function Compass() {
 }
 export function PlannerShell({
   children,
+  agent,
+  mode,
+  choose,
   importLegacy,
   importing,
   chats,
@@ -64,6 +67,9 @@ export function PlannerShell({
   runId,
 }: {
   children: ReactNode;
+  agent?: AgentInfo;
+  mode: AgentMode;
+  choose: (v: AgentMode) => void;
   importLegacy?: () => void;
   importing: boolean;
   chats: Summary[];
@@ -114,7 +120,26 @@ export function PlannerShell({
         }}
       />
       <div>
-        <span>{busy || (runId ? '可使用当前研究边界' : 'Enter 发送 · Shift + Enter 换行')}</span>
+        <select
+          aria-label="规划模型"
+          value={mode}
+          disabled={!!busy}
+          onChange={(e) => choose(e.target.value as AgentMode)}
+          title={
+            mode === 'local'
+              ? '只在本机解析问题'
+              : '云端接收本次问题、当前方案口径、数据角色选择状态和本对话的首轮与最近四轮云端问答摘要。不会发送所绑定的文件。'
+          }
+        >
+          <option value="auto">{agent?.provider ? '自动 · ' + agent.provider : '自动'}</option>
+          <option value="model" disabled={!agent?.configured}>
+            {agent?.configured ? agent.provider + ' · ' + agent.model : '云端未配置'}
+          </option>
+          <option value="local">仅本地</option>
+        </select>
+        <span className="gp-keyhelp">
+          {busy || (runId ? '可使用当前研究边界' : 'Enter 发送 · Shift + Enter 换行')}
+        </span>
         <button
           type="submit"
           aria-label={started ? '发送补充' : '生成方案'}
@@ -283,7 +308,9 @@ export function PlannerShell({
                     <div className="gp-user">{pending}</div>
                     <div role="status" className="gp-thinking">
                       <Compass />
-                      正在分析研究对象与数据需求…
+                      {agent?.provider && mode !== 'local'
+                        ? agent.provider + ' 正在规划研究路径…'
+                        : '正在分析研究对象与数据需求…'}
                     </div>
                   </div>
                 )}

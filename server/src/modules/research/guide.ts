@@ -15,7 +15,8 @@ import { Router } from 'express';
 import { guideBase } from './guideBase';
 import type { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { getLLMClient, isLLMConfigured } from '../../integrations/llm/client';
+import { agentInfo, agentMode, AgentError, type AgentMode } from './researchAgent';
+import { addGuidance, plannerHistory, suggest, type Suggestion } from './plannerAgent';
 import { semanticAvailable } from './copilotSemantic';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -212,7 +213,6 @@ function asksAboutLink(text: string) {
   return /有关(?:吗|么|[？?]|$)|有无联系|是否有联系/.test(text);
 }
 
-type Suggestion = Partial<Intent> & { steps?: Step[]; answer?: string };
 export function ruleGuide(question: string, previous?: GuidePlan, suggestion?: Suggestion): GuidePlan {
   const answer = short(suggestion?.answer, 300);
   const unsafe =
@@ -511,67 +511,38 @@ async function semantic(question: string): Promise<Step | null> {
     child.stdin?.end(JSON.stringify({ question }));
   });
 }
-export async function planGuide(question: string, previous?: GuidePlan): Promise<GuidePlan> {
+export async function planGuide(
+  question: string,
+  previous?: GuidePlan,
+  mode: AgentMode = 'auto',
+  history: Awaited<ReturnType<typeof plannerHistory>> = [],
+  selected: Role[] = [],
+): Promise<GuidePlan> {
   const fallback = ruleGuide(question, previous);
-  if (fallback.domain !== 'custom' && !previous) return fallback;
-  const model = process.env.LLM_PLANNER_MODEL?.trim();
-  if (model && isLLMConfigured()) {
+  const info = agentInfo();
+  if (mode !== 'local' && (info.configured || mode === 'model')) {
     try {
-      const response = await getLLMClient().chat.completions.create(
-        {
-          model,
-          temperature: 0,
-          max_tokens: 720,
-          ...(/^https:\/\/api\.deepseek\.com(\/|$)/.test(process.env.LLM_BASE_URL || '')
-            ? { thinking: { type: 'disabled' }, response_format: { type: 'json_object' as const } }
-            : {}),
-          messages: [
-            {
-              role: 'system',
-              content:
-                '你是 GeoCSV 空间研究规划师。只返回 JSON {"region":"","scale":"","event":"","point":"","line":"","cover":"","steps":[],"answer":"","limitation":""}。根据上一版方案回答最新追问，保留未改条件。只抽取问题中明确的地名、尺度和对象短语，未知留空。steps 选 count 点位、rate 每万人、eventMatch 业务台账、density 线网、first 单期分类占比、change 两期变化、correlation 相关、lisa 集聚。征地与建成区关系必须含 eventMatch、first 或 change、correlation。answer 优先回答追问。只用一两句中文说明研究假设或解释最新调整，勿重复目标、公式和限制。以 suppliedDesign 中的指标和口径为准，只有前两项配对计算相关。勿输出步骤英文名。事件只按区域编码挂接，不能判断地块落在建成区内外，单期不能推断扩张，行政单元相关不能说明因果。说明研究思路和可检验假设，区分建议和已知条件，不声称已运行、不虚构数据或结果、不指定未经核实的来源或类别编码。仅在所求核心指标无对应算子时填写 limitation 解释限制，缺少文件或年份不算能力限制。禁止输出代码、路径或指令。',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify({
-                suppliedDesign: {
-                  goal: fallback.design?.goal,
-                  metrics: fallback.design?.metrics,
-                  blockers: fallback.design?.blockers,
-                },
-                previous: previous && {
-                  title: previous.title,
-                  intent: previous.design?.intent,
-                  steps: previous.steps.map((s) => s.id),
-                  answer: previous.design?.answer,
-                },
-                question,
-              }),
-            },
-          ],
-        },
-        { timeout: 26000, maxRetries: 0 },
-      );
-      const value = JSON.parse(
-        (response.choices[0]?.message.content || '').replace(
-          /^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,
-          '',
-        ),
-      );
-      if (
-        Array.isArray(value?.steps) &&
-        value.steps.every((s: Step) => stepKeys.includes(s)) &&
-        short(value.answer)
-      )
-        return ruleGuide(question, previous, value);
-    } catch {
-      /* Preserve a usable local plan when the provider is unavailable. */
+      const proposal = await suggest(question, fallback, previous, history, selected);
+      // The model supplies semantics. The same dependency compiler handles every mode.
+      const p = ruleGuide(question, previous, proposal);
+      if (p.source === 'model') {
+        if (p.domain !== 'custom' && p.design && proposal.answer)
+          p.design.answer = short(proposal.answer, 300);
+        addGuidance(p, proposal);
+        p.agent = { provider: info.provider, model: info.model, context: history.length };
+      }
+      return p;
+    } catch (error) {
+      const reason = error instanceof AgentError ? error.message : '模型建议无法验证';
+      if (mode === 'model') throw Error(reason + '，可切换自动或仅本地模式');
+      fallback.agent = { fallback: reason };
     }
   }
   if (!previous && fallback.domain === 'custom' && !fallback.steps.length) {
     const step = await semantic(question);
     if (step) {
       const p = makePlan(question, 'custom', [], 'bge');
+      p.agent = fallback.agent;
       p.design = describe(
         p,
         readIntent({
@@ -596,6 +567,7 @@ export function createGuideRouter(pool: Pool) {
         ready = undefined;
         throw e;
       }));
+  r.get('/agent', (_req, res) => res.json(agentInfo()));
   r.post('/base', ...guideBase(pool));
   r.post('/plan', async (req, res) => {
     try {
@@ -618,7 +590,16 @@ export function createGuideRouter(pool: Pool) {
           previous.design = describe(previous, readIntent(prior.design?.intent));
         } else previous = validateGuide(prior, true);
       }
-      res.json(await planGuide(question, previous));
+      const mode = agentMode(req.body.mode);
+      const context = req.body.context;
+      const history =
+        previous && context && mode !== 'local' && agentInfo().configured
+          ? await plannerHistory(pool, res.locals.owner, context.id, context.revision)
+          : [];
+      const selected = previous?.roles
+        .filter((r) => Array.isArray(req.body.selected) && req.body.selected.includes(r.id))
+        .map((r) => r.id);
+      res.json(await planGuide(question, previous, mode, history, selected));
     } catch (e) {
       res.status(400).json({ error: (e as Error).message });
     }

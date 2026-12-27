@@ -28,6 +28,13 @@ export function Proposal({
       </div>
       <p className="gp-goal">{d.goal}</p>
       {d.answer && <p className="gp-answer">{d.answer}</p>}
+      {d.guidance && (d.guidance.hypothesis || d.guidance.review) && (
+        <details className="gp-review">
+          <summary>如何验证这个想法</summary>
+          {d.guidance.hypothesis && <p>{d.guidance.hypothesis}</p>}
+          {d.guidance.review && <p>{d.guidance.review}</p>}
+        </details>
+      )}
       {d.blockers.map((x) => (
         <p key={x} className="gp-warning">
           {x}

@@ -128,6 +128,11 @@ export function useChats() {
     saving,
     read,
     store,
+    async context(id: string) {
+      await tail.current;
+      const n = revision.current.get(id);
+      return n ? { id, revision: n } : undefined;
+    },
     manage: (item: Summary, settings: Settings | null) => write(item.id, settings, item.revision),
   };
 }

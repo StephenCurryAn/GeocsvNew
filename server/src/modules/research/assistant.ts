@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getLLMClient, isLLMConfigured } from '../../integrations/llm/client';
+import { agentInfo, agentJSON, AgentError, agentMode } from './researchAgent';
 import { researchLocalAccess } from './access';
 
 const dimensions = ['base', 'edge', 'road', 'junction', 'distance'] as const;
@@ -125,43 +125,33 @@ export function createResearchAssistantRouter() {
       res.status(422).json({ error: '请先在地图选择街镇，再跟踪当前街镇' });
       return;
     }
-    const direct = rulePatch(question);
+    let mode;
+    try {
+      mode = agentMode(req.body.mode);
+    } catch {
+      return res.status(400).json({ error: '请选择有效的模型模式' });
+    }
+    const direct = mode === 'model' ? null : rulePatch(question);
     if (direct) {
       res.json({ patch: direct, source: 'rules', message: '已生成待确认的参数建议' });
       return;
     }
-    const model = process.env.LLM_PLANNER_MODEL?.trim();
-    if (relevant && model && isLLMConfigured()) {
+    if (mode !== 'local' && (agentInfo().configured || mode === 'model')) {
       try {
-        const response = await getLLMClient().chat.completions.create(
-          {
-            model,
-            temperature: 0,
-            max_tokens: 200,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  '为城市形态透视视图提出参数修改。仅返回 JSON 对象，字段可选：k(3或4),stat(mean或median),row和col(base/edge/road/junction/distance),metric(同前或shareChange),action(top/compare/track/explain)。不执行操作，不生成数值或解释。无法处理返回空对象。',
-              },
-              { role: 'user', content: JSON.stringify({ question, current }) },
-            ],
-          },
-          { timeout: 8000, maxRetries: 0 },
+        const patch = await agentJSON(
+          'view',
+          '为城市形态透视视图提出参数修改。仅返回 JSON 对象，字段可选：k(3或4),stat(mean或median),row和col(base/edge/road/junction/distance),metric(同前或shareChange),action(top/compare/track/explain)。不执行操作，不生成数值或解释。无法处理返回空对象。',
+          { question, current },
+          validPatch,
         );
-        const patch: unknown = JSON.parse(response.choices[0]?.message.content ?? '{}');
-        if (validPatch(patch)) {
-          res.json({ patch, source: 'model', message: '请确认参数后应用' });
-          return;
-        }
-      } catch (error) {
-        const auth = (error as { status?: number })?.status === 401;
+        res.json({ patch, source: 'model', model: agentInfo().model, message: '请确认参数后应用' });
+        return;
+      } catch (e) {
         res
           .status(503)
           .json({
-            error: auth
-              ? '模型鉴权失败。可先使用分位数、均值或中位数等快捷指令。'
-              : '模型暂不可用，请尝试本地快捷指令。',
+            error:
+              (e instanceof AgentError ? e.message : '解析失败') + '，请尝试分位数、均值或中位数等本地指令。',
           });
         return;
       }

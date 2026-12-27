@@ -1,5 +1,5 @@
 import { statLabels, validBins, type BinMethod, type Statistic, type Bins } from './shared/grouping';
-import { getLLMClient, isLLMConfigured } from '../../integrations/llm/client';
+import { agentInfo, agentJSON, AgentError, type AgentMode } from './researchAgent';
 import { type Metric, type Axis } from './flowEngine';
 import { availableFields, type DataField } from './fieldSchema';
 import { semanticIntent } from './copilotSemantic';
@@ -312,12 +312,18 @@ export function dynamicIntent(q: string, schema: DataField[]): Intent | null {
 export async function planIntent(
   question: string,
   current: Current,
-  mode: 'auto' | 'local' | 'model',
+  mode: AgentMode,
   extra?: DataField[],
 ): Promise<{ intent: Intent; source: 'rules' | 'semantic' | 'model' }> {
   if (typeof question !== 'string' || !question.trim() || question.length > 500) throw Error('问题长度无效');
   if (!extra?.length && unsupported.test(question)) throw Error('当前工作流不支持该指标、年份或因果分析');
-  if (mode !== 'model') {
+  // Keep simple commands instant. Compound natural-language edits must be parsed as a whole.
+  const compound =
+    mode === 'auto' &&
+    agentInfo().configured &&
+    question.length >= 14 &&
+    /同时|并且|然后|再把|再用|保留.+改|以及/.test(question);
+  if (mode !== 'model' && !compound) {
     try {
       const local = extra?.length ? dynamicIntent(question, extra) : ruleIntent(question);
       if (local) return { intent: local, source: 'rules' };
@@ -328,33 +334,22 @@ export async function planIntent(
       if (mode === 'local') throw error;
     }
   }
-  if (!isLLMConfigured() || !process.env.LLM_PLANNER_MODEL?.trim()) throw Error('尚未配置可用的模型');
+  if (!agentInfo().configured) throw Error('尚未配置可用的模型');
+  const { k, stat, row, col, metric, rowBins, colBins } = current;
+  // Project fields may also contain source paths, provenance and other private metadata.
+  const fields = availableFields(extra).map(({ key, label, type, unit }) => ({ key, label, type, unit }));
   try {
-    const response = await getLLMClient().chat.completions.create(
-      {
-        model: process.env.LLM_PLANNER_MODEL.trim(),
-        temperature: 0,
-        max_tokens: 350,
-        ...(/^https:\/\/api\.deepseek\.com(\/|$)/.test(process.env.LLM_BASE_URL || '')
-          ? { thinking: { type: 'disabled' }, response_format: { type: 'json_object' as const } }
-          : {}),
-        messages: [
-          {
-            role: 'system',
-            content:
-              '解析工作流请求。返回扁平 JSON 对象，如 {"action":"branch","patch":{"stat":"median","k":4}}，不要加 intent 外层。过滤与改参统一使用 branch。字段值仅用 fields 中的 key。action 为 branch/compare/explain/top。patch 可包含 k(2至10),stat(mean/median/min/max/sum/count),row/col/metric,rowBins/colBins(可选 method 为 quantile/equal/jenks/stddev/headtail，zero 为布尔)，字段必须来自提供的 fields，metric 仅数值字段。filter 包含 field、op(gt/gte/lt/lte/eq/neq)、value，分类字段仅用 eq/neq。clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
-          },
-          { role: 'user', content: JSON.stringify({ question, current, fields: availableFields(extra) }) },
-        ],
-      },
-      { timeout: 26000, maxRetries: 0 },
+    const intent = await agentJSON(
+      'workflow',
+      '解析工作流请求。返回扁平 JSON 对象，如 {"action":"branch","patch":{"stat":"median","k":4}}，不要加 intent 外层。过滤与改参统一使用 branch。字段值仅用 fields 中的 key。action 为 branch/compare/explain/top。patch 可包含 k(2至10),stat(mean/median/min/max/sum/count),row/col/metric,rowBins/colBins(可选 method 为 quantile/equal/jenks/stddev/headtail，zero 为布尔)，字段必须来自提供的 fields，metric 仅数值字段。filter 包含 field、op(gt/gte/lt/lte/eq/neq)、value，分类字段仅用 eq/neq。clearFilters 为布尔，min 为正整数，base/other 为分支大写字母。歧义或不支持返回空对象。不要执行任何操作。',
+      { question, current: { k, stat, row, col, metric, rowBins, colBins }, fields },
+      (v): v is Intent => validIntent(v, extra),
     );
-    const intent: unknown = JSON.parse(response.choices[0]?.message.content || '{}');
-    if (!validIntent(intent, extra)) throw Error('模型返回的意图无效');
     return { intent, source: 'model' };
   } catch (error) {
+    if (compound) throw Error('模型未能核实全部条件，未修改工作流。请拆分指令或改用本地模式。');
     if (mode === 'auto') throw Error('云端暂不可用，本地未能确定完整意图。请明确字段与条件。');
-    if ((error as { status?: number })?.status === 401) throw Error('模型鉴权失败，请检查模型 API 密钥');
+    if (error instanceof AgentError && error.reason !== 'invalid') throw error;
     throw Error('模型解析失败或返回了无效意图，请检查配置或使用本地指令');
   }
 }

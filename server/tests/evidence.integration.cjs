@@ -57,7 +57,11 @@ INSERT INTO geocsv_research_units VALUES ('${a}','t1','{}',ST_SetSRID(ST_Point(1
     assert.equal((await save(['t1'])).status, 200);
     const again = await start();
     const docs = await (await fetch(again + b)).json();
-    assert.ok(docs.docs.some((d) => d.id === shared.id));
+    // A legacy public upload must stay inside its research. Only built-in method cards are shared.
+    assert.ok(docs.docs.some((d) => d.id.startsWith('method-')));
+    assert.ok(!docs.docs.some((d) => d.id === shared.id));
+    assert.equal((await fetch(again + b + '/page/' + shared.id)).status, 404);
+    assert.equal((await fetch(again + a + '/page/' + shared.id)).status, 200);
     assert.ok(!docs.docs.some((d) => d.id === scene.id));
     assert.equal((await fetch(again + b + '/page/' + scene.id)).status, 404);
     assert.equal((await (await fetch(again + a + '/page/' + scene.id)).json()).pages[0], '面积单位为公顷。');

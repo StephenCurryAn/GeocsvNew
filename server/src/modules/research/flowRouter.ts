@@ -1,3 +1,4 @@
+import { agentInfo } from './researchAgent';
 import { semanticAvailable } from './copilotSemantic';
 import { contextualize, compile, evidence } from './copilot';
 import { planIntent, type Current } from './copilotIntent';
@@ -175,11 +176,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
       await exists(pool, req.params.runId);
       res.json({
         semantic: semanticAvailable(),
-        provider:
-          /^https:\/\/api\.deepseek\.com(\/|$)/.test(process.env.LLM_BASE_URL || '') &&
-          process.env.ALIYUN_API_KEY
-            ? 'DeepSeek'
-            : undefined,
+        provider: agentInfo().provider,
         turns: res.locals.builtin ? [] : await dialogue(req.params.runId),
       });
     } catch (e) {
@@ -277,7 +274,7 @@ export function createFlowRouter(pool: Pool, init: () => Promise<unknown>) {
             id: randomUUID(),
             question,
             source: parsed.source,
-            model: parsed.source === 'model' ? process.env.LLM_PLANNER_MODEL : undefined,
+            model: parsed.source === 'model' ? agentInfo().model : undefined,
             intent: parsed.intent,
             createdAt: new Date().toISOString(),
             executed,
