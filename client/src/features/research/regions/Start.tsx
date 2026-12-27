@@ -3,7 +3,7 @@ import { ArrowRight, Moon, Sun, Search, Upload } from 'lucide-react';
 import { useWorkbenchAppearance } from '../../../layouts/WorkbenchTheme';
 import { Library, type Binding } from '../Library';
 import { Measure } from './Measure';
-import { Guide } from '../guide/Guide';
+import { openPlanner } from '../guide/guideData';
 
 import { Modal } from './Setup';
 import { roles, api, runUrl, type Tool } from './data';
@@ -71,13 +71,12 @@ function Diagram({ i }: { i: number }) {
 export function Start() {
   const [question, type] = useState('');
   const [drag, hover] = useState(false);
-  const [guide, showGuide] = useState(false);
   function launch(i: number) {
     fail('');
     [() => start('blank'), () => start('measure'), () => open('join'), () => study('select')][i]();
   }
   function route() {
-    showGuide(true);
+    openPlanner(question);
   }
 
   const { dark, changeMode } = useWorkbenchAppearance();
@@ -233,6 +232,7 @@ export function Start() {
         </div>
         <nav>
           <button className="active">开始</button>
+          <button onClick={() => openPlanner()}>研究规划</button>
           <button onClick={() => (last ? location.assign(runUrl(last.id)) : start('blank'))}>
             场景工作台
           </button>
@@ -271,6 +271,7 @@ export function Start() {
             <Search size={18} />
             <input
               aria-label="研究问题"
+              maxLength={500}
               value={question}
               onChange={(e) => {
                 type(e.target.value);
@@ -410,7 +411,6 @@ export function Start() {
           </aside>
         </div>
       </main>
-      {guide && <Guide question={question} close={() => showGuide(false)} />}
       {library && (
         <Library
           initialFiles={files}

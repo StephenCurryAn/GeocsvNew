@@ -237,15 +237,16 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
       res.status(400).json({ error: e instanceof Error ? e.message : '无法核对编码' });
     }
   });
-  app.get('/research/assets/:id/roads', async (req, res) => {
-    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+  // Only user imports with their original digest can be rebound in a guide.
+  app.get(['/research/assets/:id/roads','/research/assets/:id/input'], async (req, res) => {
+    if (typeof req.params.id !== "string" || !/^[0-9a-f-]{36}$/i.test(req.params.id)) {
       res.sendStatus(400);
       return;
     }
     await init();
     const { rows } = await pool.query(
-      "SELECT filename,digest FROM geocsv_research_assets WHERE id::text=$1 AND metadata->>'kind'='roads'",
-      [req.params.id],
+      "SELECT filename,digest FROM geocsv_research_assets WHERE id::text=$1 AND ($2 OR metadata->>'kind'='roads')",
+      [req.params.id,req.path.endsWith('/input')],
     );
     if (!rows.length) {
       res.sendStatus(404);
@@ -254,7 +255,7 @@ export function catalogRouter(pool: Pool, init: () => Promise<unknown>) {
     const file = path.join(directory, rows[0].filename);
     try {
       if ((await hashFile([file])) !== rows[0].digest) throw Error('文件有变更');
-      res.type('application/geo+json').sendFile(path.basename(file), { root: directory });
+      res.type(req.path.endsWith('/input') ? 'application/octet-stream' : 'application/geo+json').sendFile(path.basename(file), { root: directory });
     } catch {
       res.sendStatus(409);
     }

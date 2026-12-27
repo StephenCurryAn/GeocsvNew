@@ -1,6 +1,25 @@
 import { useEffect, useState } from 'react';
-import { Modal } from '../regions/Setup';
-import { request, steps, updateSteps, type Plan, type Role, type Step, type Template } from './guideData';
+import { PlannerShell } from './PlannerShell';
+import { Proposal } from './Proposal';
+import {
+  loadChats,
+  storeChats,
+  type Chat,
+  requirements,
+  stepHelp,
+  candidates,
+  type Asset,
+  plannerInput,
+  describe,
+  readIntent,
+  request,
+  steps,
+  updateSteps,
+  type Plan,
+  type Role,
+  type Step,
+  type Template,
+} from './guideData';
 import {
   columns,
   mappings,
@@ -30,6 +49,7 @@ const localSteps: Step[] = [
   'count',
   'rate',
   'density',
+  'first',
   'change',
   'eventMatch',
   'rollup',
@@ -38,21 +58,30 @@ const localSteps: Step[] = [
   'correlation',
 ];
 
-export function Guide({
-  question,
-  close,
-  initialRunId,
-}: {
-  question: string;
-  close: () => void;
-  initialRunId?: string;
-}) {
-  const [q, setQ] = useState(question);
-  const [plan, setPlan] = useState<Plan>();
+function emptyChat(): Chat {
+  return { id: crypto.randomUUID(), turns: [] };
+}
+function scrollToTurn() {
+  window.requestAnimationFrame(() =>
+    document.querySelector('.gp-turn:last-child')?.scrollIntoView({ block: 'start' }),
+  );
+}
+export function Guide({ initialRunId }: { initialRunId?: string }) {
+  const [question] = useState(() => sessionStorage.getItem(plannerInput) || '');
+  const [q, setQ] = useState('');
+  const [pending, setPending] = useState('');
+  const [chats, setChats] = useState(loadChats);
+  const [active, setActive] = useState<Chat>(emptyChat);
+  const [assets, setAssets] = useState<Asset[]>();
+  const [libraryFailed, setLibraryFailed] = useState(false);
+  const plan = active.turns.at(-1)?.plan;
   const [templates, setTemplates] = useState<Template[]>([]);
   const [files, setFiles] = useState<Bound>({});
+  const missing = plan?.roles.filter((r) => !r.builtin && !files[r.id]).length || 0;
   const [cols, setCols] = useState<Columns>({});
   const [mapping, setMapping] = useState<Mapping>(mappings({}));
+  const needsClass =
+    !!files.firstGrid && plan?.roles.some((r) => r.id === 'firstGrid') && !mapping.targetClass.trim();
   const [error, fail] = useState('');
   const [busy, wait] = useState('');
   const [out, setOut] = useState<Outcome[]>([]);
@@ -62,6 +91,17 @@ export function Guide({
 
   useEffect(() => {
     let alive = true;
+    fetch('/api/research/assets')
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((c) => {
+        if (alive) setAssets(c.assets);
+      })
+      .catch(() => {
+        if (alive) setLibraryFailed(true);
+      });
     request<Template[]>('/guide/templates')
       .then((t) => {
         if (alive) setTemplates(t);
@@ -71,30 +111,103 @@ export function Guide({
       alive = false;
     };
   }, []);
-  async function propose(question = q) {
-    if (!question.trim()) return;
-    wait('规划研究');
-    fail('');
+  function saveChat(chat: Chat) {
+    setActive(chat);
+    const list = [chat, ...chats.filter((c) => c.id !== chat.id)].slice(0, 16);
+    setChats(list);
+    storeChats(list);
+  }
+  function setPlan(next: Plan) {
+    const turn = active.turns.at(-1);
+    if (!turn) return;
+    if (next.domain !== 'custom') next = { ...next, design: describe(next, readIntent(next.design?.intent)) };
+    saveChat({ ...active, turns: [...active.turns.slice(0, -1), { ...turn, plan: next }] });
     setOut([]);
     setSaved(false);
+    fail('');
+  }
+  function resetFiles() {
+    setFiles({});
+    setCols({});
+    setMapping(mappings({}));
+  }
+  function open(c = emptyChat()) {
+    setActive(c);
+    setQ('');
+    setOut([]);
+    setSaved(false);
+    setSaveName('');
+    fail('');
+    expand(false);
+    resetFiles();
+    const targetClass = c.turns.at(-1)?.plan.design?.intent.targetClass;
+    if (targetClass) setMapping((m) => ({ ...m, targetClass }));
+    scrollToTurn();
+  }
+  function remove(id: string) {
+    const list = chats.filter((c) => c.id !== id);
+    setChats(list);
+    storeChats(list);
+    if (active.id === id) open();
+  }
+  async function propose(input: string) {
+    const question = input.trim();
+    if (!question || busy) return;
+    wait('正在规划…');
+    setPending(question);
+    setQ('');
+    fail('');
+    scrollToTurn();
     try {
-      setPlan(await request<Plan>('/guide/plan', { question }));
-      setFiles({});
-      setCols({});
-      setMapping(mappings({}));
+      const next = await request<Plan>('/guide/plan', { question, previous: plan });
+      const old = plan?.design?.intent,
+        now = next.design?.intent;
+      if (
+        old?.region !== now?.region ||
+        old?.scale !== now?.scale ||
+        old?.period !== now?.period ||
+        (old?.cover && old.cover !== now?.cover) ||
+        (old?.event && old.event !== now?.event) ||
+        (old?.line && old.line !== now?.line) ||
+        (old?.point && old.point !== now?.point) ||
+        plan?.domain !== next.domain
+      )
+        resetFiles();
+      if (now?.targetClass) setMapping((m) => ({ ...m, targetClass: now.targetClass }));
+      saveChat({ ...active, turns: [...active.turns, { question, plan: next }].slice(-24) });
+      setOut([]);
+      setSaved(false);
+      expand(false);
+    } catch (e) {
+      fail((e as Error).message);
+      setQ(question);
+    } finally {
+      setPending('');
+      wait('');
+      scrollToTurn();
+    }
+  }
+  useEffect(() => {
+    sessionStorage.removeItem(plannerInput);
+    if (!question) return;
+    const timer = window.setTimeout(() => void propose(question), 0);
+    return () => window.clearTimeout(timer);
+    // Submit a question transferred from the home page only on initial mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function fromLibrary(id: Role, a: Asset) {
+    wait('读取库中数据');
+    try {
+      if (a.bytes > 180 * 1024 * 1024) throw Error('文件超过 180 MB，请先裁剪到研究区');
+      const r = await fetch('/api/research/assets/' + encodeURIComponent(a.id) + '/input');
+      if (!r.ok) throw Error('无法读取原文件或版本已变更，请重新选择');
+      await bind(id, new File([await r.blob()], a.name, { lastModified: 0 }));
     } catch (e) {
       fail((e as Error).message);
     } finally {
       wait('');
     }
   }
-  useEffect(() => {
-    if (!question.trim()) return;
-    const timer = window.setTimeout(() => void propose(), 0);
-    return () => window.clearTimeout(timer);
-    // The initial question is submitted once when the guide opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   async function bindCurrent() {
     if (!initialRunId) return;
     wait('读取当前边界');
@@ -119,6 +232,7 @@ export function Guide({
   }
   async function bind(role: Role, file?: File) {
     if (!file) return;
+    wait('核对文件');
     try {
       fail('');
       if (
@@ -148,8 +262,11 @@ export function Guide({
       };
       for (const k of keys[role] ?? []) keep[k] = automatic[k];
       setMapping(keep);
+      setOut([]);
     } catch (e) {
       fail((e as Error).message);
+    } finally {
+      wait('');
     }
   }
   function unbind(role: Role) {
@@ -159,7 +276,7 @@ export function Guide({
     delete c[role];
     setFiles(f);
     setCols(c);
-    setMapping(mappings(c));
+    setOut([]);
   }
   function select(id: string) {
     if (!plan) return;
@@ -211,14 +328,11 @@ export function Guide({
     }
   }
   function pickTemplate(t: Template) {
-    setPlan({ ...t.plan, steps: t.plan.steps.map((s) => ({ ...s, label: steps[s.id] })) });
-    setQ(t.name);
-    setFiles({});
-    setCols({});
-    setMapping(mappings({}));
-    setOut([]);
-    fail('');
-    setSaved(false);
+    const chat = emptyChat();
+    const plan = { ...t.plan, steps: t.plan.steps.map((s) => ({ ...s, label: steps[s.id] })) };
+    plan.design = describe(plan, readIntent(plan.design?.intent));
+    open(chat);
+    saveChat({ ...chat, turns: [{ question: '使用模板 · ' + t.name, plan }] });
   }
   function field(role: Role, key: keyof Mapping, label: string, optional = false) {
     if (!files[role] || !plan?.roles.some((x) => x.id === role)) return null;
@@ -235,75 +349,34 @@ export function Guide({
     );
   }
   return (
-    <Modal title="研究规划向导" close={close}>
-      <div
-        className="guide-content"
+    <PlannerShell
+      chats={chats}
+      active={active}
+      templates={templates}
+      open={open}
+      pick={pickTemplate}
+      remove={remove}
+      input={q}
+      setInput={setQ}
+      ask={propose}
+      pending={pending}
+      busy={busy}
+      error={error}
+      runId={initialRunId}
+    >
+      <fieldset
+        disabled={!!busy}
         onChangeCapture={() => {
           if (out.length) setOut([]);
+          fail('');
         }}
       >
-        <form
-          className="guide-question"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void propose();
-          }}
-        >
-          <label htmlFor="guide-question">研究问题</label>
-          <div>
-            <input
-              id="guide-question"
-              value={q}
-              maxLength={500}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPlan(undefined);
-                setOut([]);
-              }}
-              disabled={!!busy}
-              placeholder="例如：分析各街道医疗设施密度与路网的关系"
-            />
-            <button className="guide-primary" disabled={!!busy || !q.trim()} type="submit">
-              {busy === '规划研究' ? '正在规划…' : '生成方案'}
-            </button>
-          </div>
-        </form>
-        {!plan && !busy && (
-          <section className="guide-examples">
-            <h3>试一个研究问题</h3>
-            {[
-              '芝加哥街道与巷道坑洞热点是否一致？',
-              '潍坊形态与征地分布有何关系？',
-              '各街道教育设施密度与路网密度如何关联？',
-            ].map((x) => (
-              <button
-                key={x}
-                onClick={() => {
-                  setQ(x);
-                  void propose(x);
-                }}
-              >
-                {x}
-              </button>
-            ))}
-          </section>
-        )}
-        {!plan && templates.length > 0 && (
-          <section>
-            <h3>研究模板</h3>
-            {templates.map((t) => (
-              <button className="guide-template" key={t.id} onClick={() => pickTemplate(t)}>
-                {t.name}
-              </button>
-            ))}
-          </section>
-        )}
         {plan && (
           <>
             <div className="guide-title">
-              <label htmlFor="guide-plan-title">方案标题</label>
               <input
                 id="guide-plan-title"
+                maxLength={80}
                 readOnly={plan.domain !== 'custom'}
                 aria-label="方案标题"
                 value={plan.title}
@@ -313,6 +386,7 @@ export function Guide({
                 {{ model: '云端规划', bge: '本地语义', rules: '本地规则', template: '研究模板' }[plan.source]}
               </small>
             </div>
+            <Proposal plan={plan} ask={propose} missing={missing} />
             {plan.domain === 'weifang' && (
               <label className="guide-field">
                 台账年度
@@ -347,8 +421,17 @@ export function Guide({
                 <small>可同时选择多个口径，分别生成研究结果。</small>
               </section>
             )}
-            <section className={plan.domain === 'custom' ? '' : 'guide-ready'}>
-              <h3>数据角色</h3>
+            <section id="gp-data" className={plan.domain === 'custom' ? '' : 'guide-ready'}>
+              <h3>所需数据与来源</h3>
+              {plan.domain === 'custom' && (
+                <small>
+                  {libraryFailed
+                    ? '数据集库暂不可用，请从本地绑定。'
+                    : !assets
+                      ? '正在核对数据集库…'
+                      : '库中候选按文件类型筛选，优先显示同名地区。请核对范围、年份和字段后绑定。'}
+                </small>
+              )}
               {initialRunId && plan.domain === 'custom' && !files.areas && (
                 <div className="guide-role">
                   <small>可使用当前研究边界。大型边界可能超过 40 MB 上传限制。</small>
@@ -357,45 +440,74 @@ export function Guide({
                   </button>
                 </div>
               )}
-              {plan.roles.map((r) => (
-                <div className="guide-role" key={r.id}>
-                  <div>
-                    <b>
-                      {plan.domain === 'chicago'
-                        ? r.id === 'areas'
-                          ? '77 个社区边界'
-                          : '311 服务请求 · 2024 年 1 月'
-                        : r.label}
-                    </b>
-                    <small>
-                      {r.builtin ? '已就绪' : files[r.id] ? '已绑定 · ' + files[r.id]?.name : '待绑定'}
-                    </small>
-                  </div>
-                  {!r.builtin && (
-                    <div
-                      className="guide-file"
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        void bind(r.id, e.dataTransfer.files[0]);
-                      }}
-                    >
-                      <label>
-                        {files[r.id] ? '更换' : '选择文件'}
-                        <input
-                          type="file"
-                          accept={accept[r.id]}
+              {plan.roles.map((r) => {
+                const options = candidates(assets || [], r.id, plan.design?.intent.region);
+                return (
+                  <div className="guide-role" key={r.id}>
+                    <div>
+                      <b>
+                        {plan.domain === 'chicago'
+                          ? r.id === 'areas'
+                            ? '77 个社区边界'
+                            : '311 服务请求 · 2024 年 1 月'
+                          : r.id === 'eventTable' && plan.design?.intent.event === '征地'
+                            ? '征地批次台账'
+                            : r.id === 'firstGrid' && !plan.roles.some((a) => a.id === 'lastGrid')
+                              ? '单期分类栅格'
+                              : r.label}
+                      </b>
+                      {plan.domain !== 'chicago' && <small>{requirements(r.id, plan.design)}</small>}
+                      <small className="gp-status">
+                        {r.builtin
+                          ? '已就绪'
+                          : files[r.id]
+                            ? '已绑定 · ' + files[r.id]?.name
+                            : '待绑定' + (assets && !options.length ? ' · 库中无同类上传文件' : '')}
+                      </small>
+                      {!r.builtin && options.length > 0 && (
+                        <select
+                          aria-label={r.label + '库中候选'}
+                          value=""
                           onChange={(e) => {
-                            void bind(r.id, e.target.files?.[0]);
-                            e.target.value = '';
+                            const a = options.find((a) => a.id === e.target.value);
+                            if (a) void fromLibrary(r.id, a);
                           }}
-                        />
-                      </label>
-                      {files[r.id] && <button onClick={() => unbind(r.id)}>移除</button>}
+                        >
+                          <option value="">从库中选择 · {options.length} 个候选</option>
+                          {options.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} · v{a.version} {a.fields.slice(0, 4).join(' / ')}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
-                  )}
-                </div>
-              ))}
+                    {!r.builtin && (
+                      <div
+                        className="guide-file"
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (!busy) void bind(r.id, e.dataTransfer.files[0]);
+                        }}
+                      >
+                        <label>
+                          {files[r.id] ? '更换' : '选择文件'}
+                          <input
+                            type="file"
+                            accept={accept[r.id]}
+                            onChange={(e) => {
+                              void bind(r.id, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {files[r.id] && <button onClick={() => unbind(r.id)}>移除</button>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {plan.domain === 'custom' && (
                 <div className="guide-fields">
                   {field('areas', 'code', '区域编码')}
@@ -409,8 +521,13 @@ export function Guide({
                     </>
                   )}
                   {field('eventTable', 'eventId', '事件主键')}
-                  {field('eventTable', 'eventCode', '子级编码列')}
-                  {field('eventTable', 'parentCode', '上级编码列')}
+                  {field(
+                    'eventTable',
+                    'eventCode',
+                    plan.roles.some((r) => r.id === 'parentAreas') ? '子级编码列' : '台账区域编码',
+                  )}
+                  {plan.roles.some((r) => r.id === 'parentAreas') &&
+                    field('eventTable', 'parentCode', '上级编码列')}
                   {field('parentAreas', 'parentUnitCode', '上级区域编码')}
                   {field('parentAreas', 'parentUnitName', '上级区域名称', true)}
                   {plan.steps.some((s) => s.id === 'scaleCompare' && s.enabled) && (
@@ -421,7 +538,7 @@ export function Guide({
                   )}
                   {field('population', 'popCode', '人口表编码')}
                   {field('population', 'population', '人口数')}
-                  {files.firstGrid && (
+                  {files.firstGrid && plan.roles.some((r) => r.id === 'firstGrid') && (
                     <label className="guide-field">
                       目标类别编码
                       <input
@@ -430,9 +547,9 @@ export function Guide({
                       />
                     </label>
                   )}
-                  {files.firstGrid && (
+                  {files.firstGrid && plan.roles.some((r) => r.id === 'firstGrid') && (
                     <label className="guide-field">
-                      排除类别
+                      排除类别（可选，逗号分隔）
                       <input
                         value={mapping.ignore}
                         onChange={(e) => setMapping({ ...mapping, ignore: e.target.value })}
@@ -454,7 +571,16 @@ export function Guide({
                 {plan.steps
                   .filter((s) => s.enabled)
                   .map((s) => (
-                    <li key={s.id}>{s.label}</li>
+                    <li key={s.id}>
+                      <strong>{s.label}</strong>
+                      <small>
+                        {plan.domain === 'custom'
+                          ? stepHelp[s.id]
+                          : s.id === 'lisa'
+                            ? '对所选投诉口径分别做空间检验。'
+                            : null}
+                      </small>
+                    </li>
                   ))}
               </ol>
               {advanced && (
@@ -474,6 +600,14 @@ export function Guide({
                 </div>
               )}
             </section>
+            {!!plan.design?.questions.length && (
+              <section>
+                <h3>还需要确认</h3>
+                {plan.design.questions.map((q) => (
+                  <p key={q}>{q}</p>
+                ))}
+              </section>
+            )}
             <details className="guide-save">
               <summary>另存跨城市模板</summary>
               <div>
@@ -496,7 +630,7 @@ export function Guide({
             </details>
           </>
         )}
-        {error && <p role="alert">{error}</p>}
+
         {out.length > 0 && (
           <section className="guide-results">
             <h3>打开研究结果</h3>
@@ -515,20 +649,34 @@ export function Guide({
           </section>
         )}
         <div className="guide-actions">
-          <button onClick={close} disabled={!!busy}>
-            关闭
-          </button>
+          <span>
+            {out.length
+              ? '运行完成，可打开结果查看地图与指标'
+              : plan?.design?.blockers.length
+                ? '请先解决方案中的限制'
+                : missing
+                  ? '还需绑定 ' + missing + ' 项数据'
+                  : needsClass
+                    ? '请按图例填写目标类别编码'
+                    : '核对口径后再运行'}
+          </span>
           {plan && !out.length && (
             <button
               className="guide-primary"
-              disabled={!!busy || (plan.alternatives.length > 0 && !plan.selection.length)}
+              disabled={
+                !!busy ||
+                !!missing ||
+                !!needsClass ||
+                !!plan.design?.blockers.length ||
+                (plan.alternatives.length > 0 && !plan.selection.length)
+              }
               onClick={() => void run()}
             >
               {busy || '确认并运行'}
             </button>
           )}
         </div>
-      </div>
-    </Modal>
+      </fieldset>
+    </PlannerShell>
   );
 }

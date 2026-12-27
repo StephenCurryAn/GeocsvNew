@@ -1,4 +1,3 @@
-import { Guide } from '../guide/Guide';
 import { Measure } from '../regions/Measure';
 import { Project } from '../Project';
 import { layout } from './model';
@@ -739,7 +738,6 @@ export default function Workflow({
   if (suspended) return null;
   return (
     <div className={'research wf desk ' + (dark ? 'dark' : '')} data-revision={doc.revision}>
-      {panel === 'guide' && <Guide question="" initialRunId={runId} close={() => setPanel('')} />}
       {panel === 'moran' && (
         <MoranStudy
           preview={(t) => {
@@ -754,7 +752,7 @@ export default function Workflow({
       {spatial && panel === 'measure' && (
         <Measure prior={binding} from={binding?.project?.root ?? runId} close={() => setPanel('')} />
       )}
-      {panel && panel !== 'guide' && panel !== 'moran' && region && (
+      {panel && panel !== 'moran' && region && (
         <RegionalResult
           runId={binding?.project?.root ?? runId}
           region={region}
@@ -820,7 +818,6 @@ export default function Workflow({
             ))}
           </nav>
           <div className="desk-gap" />
-          {tab === 'map' && <button onClick={() => setPanel('guide')}>研究向导</button>}
           {tab === 'map' && (
             <button aria-pressed={data} onClick={() => openData(!data)}>
               研究数据

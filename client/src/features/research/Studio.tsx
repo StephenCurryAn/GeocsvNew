@@ -1,4 +1,5 @@
 import { binMethods, type BinMethod } from './pivot';
+import { openPlanner } from './guide/guideData';
 import { Start } from './regions/Start';
 import { RegionalResult } from './regions/Result';
 import type { Region } from './regions/data';
@@ -58,6 +59,7 @@ import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import './atlas.css';
+import { Guide } from './guide/Guide';
 import { EventJoin } from './EventStudy';
 import { loadReview, type Shot } from './scenes/model';
 const Scenes = lazy(() => import('./scenes/Scenes'));
@@ -110,6 +112,7 @@ async function requestRun(start = false): Promise<Run> {
 }
 export default function Studio() {
   const q = new URLSearchParams(location.search);
+  if (q.has('planner')) return <Guide initialRunId={requested || undefined} />;
   if (q.has('scene') || q.has('scenes'))
     return (
       <Suspense fallback="读取场景…">
@@ -876,6 +879,7 @@ function Workspace({
           </div>
           <nav>
             <button onClick={() => location.assign('?studio')}>开始</button>
+            <button onClick={() => openPlanner('', flowId || undefined)}>研究规划</button>
             <button className="active" onClick={() => open('')}>
               场景工作台
             </button>
