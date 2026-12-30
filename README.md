@@ -2,6 +2,21 @@
 
 GeoCSV 提供地理数据导入、属性表编辑、地图、统计透视、模型公式和 AI 辅助分析。首轮重构增加了不依赖 AI 或 Python 的“行政区内分类 POI 统计”：检查分析计划，提交任务，查看独立保存的表格、图表与地图结果。原有网格、模型和 AI 入口保留，逐步迁移。
 
+## 启动研究工作台
+
+在 Windows 上启动 Docker Desktop 后，从仓库根目录运行 `.\scripts\start-research.ps1`。打开[开始页](http://127.0.0.1:5182/?studio)或[研究规划](http://127.0.0.1:5182/?studio&planner)。研究服务使用本机 3022 端口，PostGIS 使用 Compose 项目 `geocsv-local` 的 `research-database` 数据卷。操作示例见[研究规划与数据准备](docs/sessions/21-research-planner/README.md)。
+
+脚本默认在仓库同级查找 `GeoCSV-Data`，也可用 `-DataRoot` 或 `GEOCSV_DATA_ROOT` 指定。切换工作目录时复用同一数据目录，尤其要保持上传文件与数据库记录配套。密钥、用户文件、数据库备份和模型需在本地另行准备，请勿提交到 Git。
+
+| 相对数据目录 | 内容 | 覆盖方式 |
+|---|---|---|
+| `config/research.env` | 研究服务模型配置，缺省时读取仓库根目录的 `.env` | `-Config` |
+| `assets` | 数据集库与空间计算输入 | `RESEARCH_ASSETS` |
+| `models/bge` | 本地语义模型和依赖 | `RESEARCH_BGE_DIR` |
+| `samples/chicago311` | 芝加哥社区、311 点位及制图数据 | `CHICAGO_311_DIR` |
+
+潍坊数据和空间测度仍使用 `-LandScope` 指定的本地目录及其 Python 环境，可通过 `MORPH_PYTHON` 指定含 rasterio 的解释器。普通分析引擎使用 `python_engine/.venv`，依赖由 `python_engine/uv.lock` 固定。
+
 ## 技术与目录
 
 前端使用 React 18、TypeScript、Vite、Ant Design、Zustand、AG Grid、MapLibre 和 ECharts；应用服务使用 Node、Express 与 PostGIS；原有计算引擎为 Python、FastAPI 和 GeoPandas。

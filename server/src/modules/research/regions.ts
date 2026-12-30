@@ -384,7 +384,7 @@ export function createRegionsRouter(pool: Pool, init: () => Promise<unknown>) {
           res.json({ runId: known.rows[0].id });
           return;
         }
-        const dir = path.resolve(process.env.CHICAGO_311_DIR || '../../00-integration/.tmp/chicago311');
+        const dir = path.resolve(process.env.CHICAGO_311_DIR || '../.tmp/chicago311');
         const read = async (file: string) =>
           readFile(path.join(dir, file)).catch(() => {
             throw Error('芝加哥 311 原始数据未安装，请配置 CHICAGO_311_DIR');

@@ -1,33 +1,37 @@
 param(
     [string]$LandScope = 'D:\Land\LandCodex\landscope',
-    [string]$Config = 'D:\GeoCSV\.env',
+    [string]$Config,
     [switch]$Prepare,
-    [switch]$ApiOnly
+    [switch]$ApiOnly,
+    [string]$DataRoot = $env:GEOCSV_DATA_ROOT
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $env:LANDSCOPE_ROOT = (Resolve-Path $LandScope).Path
 if (!$env:MORPH_PYTHON) { $env:MORPH_PYTHON = "$env:LANDSCOPE_ROOT\.analysis\Scripts\python.exe" }
-if (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$root\.env")) {
-    $Config = "$root\.env"
-} elseif (!$PSBoundParameters.ContainsKey('Config') -and (Test-Path -LiteralPath "$root\..\14-spatial-evidence\.env")) {
-    $Config = (Resolve-Path -LiteralPath "$root\..\14-spatial-evidence\.env").Path
+if (!$DataRoot) { $DataRoot = Join-Path (Split-Path -Parent $root) 'GeoCSV-Data' }
+if (!$Config) {
+    $Config = Join-Path $DataRoot 'config\research.env'
+    if (!(Test-Path -LiteralPath $Config)) { $Config = Join-Path $root '.env' }
 }
-if (Test-Path $Config) { $env:DOTENV_CONFIG_PATH = $Config }
+if (Test-Path -LiteralPath $Config) { $env:DOTENV_CONFIG_PATH = (Resolve-Path -LiteralPath $Config).Path }
 $env:DATABASE_URL = "postgresql://geocsv:geocsv_local_dev@127.0.0.1:5458/geocsv"
 $env:PORT = '3022'
 $env:RESEARCH_API = 'http://127.0.0.1:3022'
 $env:RESEARCH_ALLOWED_ORIGINS = 'http://127.0.0.1:5182,http://localhost:5182'
 $env:RESEARCH_LOCAL_ONLY = '1'
-# This research DB already references files uploaded from the previous checkout.
-$previousAssets = Join-Path $root '..\11-dataset-library\.research-assets'
-if (!$env:RESEARCH_ASSETS -and (Test-Path -LiteralPath $previousAssets)) {
-    $env:RESEARCH_ASSETS = (Resolve-Path -LiteralPath $previousAssets).Path
+# Keep runtime assets outside disposable checkouts. Explicit paths take precedence.
+$resources = @{
+    RESEARCH_ASSETS = 'assets'
+    RESEARCH_BGE_DIR = 'models\bge'
+    CHICAGO_311_DIR = 'samples\chicago311'
 }
-$previousModel = Join-Path $root '..\14-spatial-evidence\.tmp\bge'
-if (!$env:RESEARCH_BGE_DIR -and (Test-Path -LiteralPath $previousModel)) {
-    $env:RESEARCH_BGE_DIR = (Resolve-Path -LiteralPath $previousModel).Path
+foreach ($entry in $resources.GetEnumerator()) {
+    $directory = Join-Path $DataRoot $entry.Value
+    if (![Environment]::GetEnvironmentVariable($entry.Key) -and (Test-Path -LiteralPath $directory -PathType Container)) {
+        [Environment]::SetEnvironmentVariable($entry.Key, (Resolve-Path -LiteralPath $directory).Path, 'Process')
+    }
 }
 $node = (Get-Command node).Source
 $providedSetup = $env:RESEARCH_ADMIN_SETUP_CODE

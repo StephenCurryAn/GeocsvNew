@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import os
 from urllib.request import urlretrieve
 
 import geopandas as gp
@@ -124,7 +125,9 @@ preview(
     read("client/public/research/context.geojson")["features"],
     box(116.68, 35.37, 121.67, 37.59),
 )
-chi = read("../00-integration/.tmp/chicago311/Chicago-311-community-counts.geojson")["features"]
+data_root = Path(os.environ.get("GEOCSV_DATA_ROOT", Path.cwd().parent / "GeoCSV-Data"))
+chicago = Path(os.environ.get("CHICAGO_311_DIR", data_root / "samples/chicago311"))
+chi = read(chicago / "Chicago-311-community-counts.geojson")["features"]
 preview(
     "chicago",
     chi,
